@@ -12,3 +12,9 @@ export const percentFormatter = (val:string ):string => {
   if(val.includes('-')) return `-${convertToDecimal(val)}%`
   return `+${convertToDecimal(val)}%`
 }
+
+export  const formatCurrency = (val: number, showSign: boolean = true) => {
+    const sign = val >= 0 ? "+" : "";
+    const formatted = Math.abs(val).toLocaleString("en-US");
+    return showSign ? `${sign}$${formatted}` : `$${formatted}`;
+  };
