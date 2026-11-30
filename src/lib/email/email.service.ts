@@ -450,4 +450,51 @@ export class EmailService {
       ),
     ]);
   }
+  public static async sendPasswordResetOtpEmail(user: { id: string; email: string; firstName?: string }, otpCode: string): Promise<void> {
+    const firstName = user.firstName || 'there';
+	
+    // Hardcoded HTML and Text templates
+    const subject = `Your BrentLens Verification Code: ${otpCode}`;
+    const text = `Hello ${firstName},\n\nYour BrentLens password reset code is: ${otpCode}\n\nThis code will expire in 5 minutes. If you did not request a password reset, please ignore this email.`;
+    
+    const html = `
+      <div style="font-family: Inter, sans-serif; color: #0F172A; max-width: 600px; margin: 0 auto; padding: 24px; background-color: #F1F4F9; border-radius: 12px;">
+        <h2 style="color: #7C3AED; margin-top: 0;">Password Reset Verification</h2>
+        <p>Hello <strong>${firstName}</strong>,</p>
+        <p>We received a request to reset your password for BrentLens. Please use the verification code below to proceed:</p>
+        
+        <div style="background: #ffffff; border: 1px solid #0F172A20; border-radius: 8px; padding: 20px; text-align: center; margin: 24px 0;">
+          <span style="font-size: 32px; font-weight: 800; letter-spacing: 6px; color: #7C3AED;">${otpCode}</span>
+        </div>
+        
+        <p style="font-size: 13px; color: #64748B;">This code will expire in 5 minutes. If you did not request a password reset, you can safely ignore this email.</p>
+        <hr style="border: none; border-top: 1px solid #0F172A10; margin: 20px 0;" />
+        <p style="font-size: 12px; color: #94A3B8; text-align: center;">&copy; 2026 BrentLens. All rights reserved.</p>
+      </div>
+    `;
+
+    // Send the email via your provider
+    const result = await this.provider.sendEmail({
+      to: user.email,
+      subject,
+      html,
+      text,
+    });
+
+    // Optional: Log delivery attempt (without template_id since it's hardcoded)
+    await supabaseAdmin.from('email_delivery_logs').insert({
+      user_id: user.id,
+	  audience_type: "waitlist",
+	  campaign_id: null,
+      template_id: null,
+      recipient_email: user.email,
+      subject,
+      status: result.success ? 'sent' : 'failed',
+      provider: this.provider.name,
+      message_id: result.messageId,
+      error_message: result.error,
+      sent_at: result.success ? new Date().toISOString() : null,
+      scheduled_at: new Date().toISOString(),
+    });
+  }
 }

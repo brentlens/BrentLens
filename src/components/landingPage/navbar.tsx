@@ -90,14 +90,14 @@ export default function Navbar({
 
     {/* Desktop Right Side */}
     <div className="ml-auto hidden items-center gap-2 md:flex">
-      {!isPreLanding && (
+      {isPreLanding && (
         <>
-          <div className="live-pill flex items-center gap-[6px] rounded-full border border-green/25 bg-green/10 px-3 py-[5px] font-sora text-[11px] font-bold tracking-wide text-green">
+          {/* <div className="live-pill flex items-center gap-[6px] rounded-full border border-green/25 bg-green/10 px-3 py-[5px] font-sora text-[11px] font-bold tracking-wide text-green">
             <div className="live-dot h-[7px] w-[7px] flex-shrink-0 animate-live-pulse rounded-full bg-green" />
             Live
-          </div>
+          </div> */}
 
-          <button className="btn-login rounded-lg bg-none px-4 py-2 text-[13px] font-semibold text-ink3 transition-all duration-140 hover:bg-pur/10 hover:text-pur2">
+          <button  onClick={() => { router.push("/login"); }}  className="btn-login rounded-lg bg-none px-4 py-2 text-[13px] font-semibold text-ink3 transition-all duration-140 hover:bg-pur/10 hover:text-pur2">
             Login
           </button>
         </>
@@ -193,11 +193,11 @@ export default function Navbar({
         <div className="my-2 h-px bg-bd" />
 
         {/* Mobile Login */}
-        {!isPreLanding && (
-          <button className="w-full rounded-lg px-4 py-3 text-left text-sm font-semibold text-ink3 transition-colors hover:bg-pur/10 hover:text-pur2">
+        {/* {!isPreLanding && ( */}
+        <button onClick={() => { router.push("/login"); }} className="w-full rounded-lg px-4 py-3 text-left text-sm font-semibold text-ink3 transition-colors hover:bg-pur/10 hover:text-pur2">
             Login
-          </button>
-        )}
+        </button>
+        {/* )} */}
 
         {/* Mobile CTA */}
         <button

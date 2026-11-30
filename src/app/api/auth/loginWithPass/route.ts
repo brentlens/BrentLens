@@ -9,7 +9,7 @@ export async function POST(req: Request) {
     console.log("json hai ", body);
 
     const { email, password, isSignUp } = body;
-
+ 
     const result = await passwordVerifyService(email,password,"127.0.0.1",isSignUp);
 
      const response = NextResponse.json({

@@ -1,29 +1,58 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { verifyOtpService } from "@/services/auth.service";
-import { NextResponse } from "next/server";
+import { NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
+
+const supabaseAdmin = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!
+);
 
 export async function POST(req: Request) {
   try {
-    const { otp_id, otp } = await req.json();
+    const { email, otp, otp_id } = await req.json();
 
-    const result = await verifyOtpService(otp_id, otp, "127.0.0.1");
+    if (!email || !otp) {
+      return NextResponse.json({ success: false, message: "Email and OTP are required" }, { status: 400 });
+    }
 
-    const response = NextResponse.json({
-      message: "Login successful",
-      data: result,
+    // 1. Fetch OTP record (either by otp_id if provided or matching email)
+    let query = supabaseAdmin.from("user_otp").select("*").eq("email", email).eq("is_used", false);
+    
+    if (otp_id) {
+      query = query.eq("id", otp_id);
+    }
+
+    const { data: otpRecords, error } = await query.order("created_at", { ascending: false }).limit(1);
+    const otpData = otpRecords?.[0];
+
+    if (!otpData || error) {
+      return NextResponse.json({ success: false, message: "OTP not found or already used." }, { status: 400 });
+    }
+
+    // 2. Check Expiry
+    const now = new Date().toISOString();
+    if (now > otpData.otp_expiry) {
+      await supabaseAdmin.from("user_otp").update({ is_used: true }).eq("id", otpData.id);
+      return NextResponse.json({ success: false, message: "OTP expired." }, { status: 400 });
+    }
+
+    // 3. Match code
+    if (String(otpData.otp) !== String(otp)) {
+      return NextResponse.json({ success: false, message: "Invalid OTP code." }, { status: 400 });
+    }
+
+    // 4. Mark OTP used
+    await supabaseAdmin
+      .from("user_otp")
+      .update({ is_used: true })
+      .eq("id", otpData.id);
+
+    return NextResponse.json({ 
+      success: true, 
+      message: "OTP verified successfully",
+      otp_id: otpData.id 
     });
-
-    response.cookies.set("auth-token", result.token, {
-      httpOnly: true,
-      secure: true,
-      path: "/",
-    });
-
-    return response;
   } catch (error: any) {
-    return NextResponse.json(
-      { error: error.message },
-      { status: 400 }
-    );
+    return NextResponse.json({ success: false, error: error.message }, { status: 400 });
   }
 }

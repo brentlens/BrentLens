@@ -9,7 +9,7 @@ export const loginService = async (email: string) => {
 
   // 1. Check user
   let { data: user, error: userError } = await supabaseAdmin
-    .from("users")
+    .from("users_profile")
     .select("*")
     .eq("email", email)
     .single();
@@ -17,12 +17,12 @@ export const loginService = async (email: string) => {
   // 2. If NOT exists → create user
   if (!user || userError) {
     const { data: newUser, error: createError } = await supabaseAdmin
-      .from("users")
+      .from("users_profile")
       .insert([
         {
           email,
           name: email, // you can update later
-          role: "user", // IMPORTANT for your proxy
+        //   role: "user", // IMPORTANT for your proxy
           is_verified: false,
           // pass: passwo
         },
@@ -115,7 +115,7 @@ export const verifyOtpService = async (otp_id: string, otp: string, ip: string) 
 
   // 3. Get user
   const { data: user } = await supabaseAdmin
-    .from("users")
+    .from("users_profile")
     .select("*")
     .eq("email", otpData.email)
     .single();
@@ -126,6 +126,7 @@ export const verifyOtpService = async (otp_id: string, otp: string, ip: string) 
       id: user.id,
       email: user.email,
       role: user.role, //"user",
+	  name: user.name,
       portal: "user"
     },
     process.env.JWT_SECRET!,
@@ -153,22 +154,22 @@ export const passwordVerifyService = async (email: string, pass: string, ip: str
   let isNewUser = false
 
   const { data: user, error } = await supabaseAdmin
-    .from("users")
-    .select("id,email,role")
+    .from("users_profile")
+    .select("id,email,role,name,preference")
     .eq("email", email.toLowerCase())
     .eq("pass", pass)
     .single();
 
-    console.log("sign up hai",user, "email ",email, "pass ",pass)
+    // console.log("sign up hai",user, "email ",email, "pass ",pass)
 
     if (!user && isSignUp) {
     const { data: newUser, error: createError } = await supabaseAdmin
-      .from("users")
+      .from("users_profile")
       .insert([
         {
           email,
           name: email, // you can update later
-          role: "user", // IMPORTANT for your proxy
+        //   role: "user", // IMPORTANT for your proxy
           is_verified: false,
           pass: pass
         },
@@ -207,6 +208,7 @@ export const passwordVerifyService = async (email: string, pass: string, ip: str
       id: user.id,
       email: user.email,
       role: user.role,
+      name: user.name,
       portal: redirectTo
     },
     process.env.JWT_SECRET!,

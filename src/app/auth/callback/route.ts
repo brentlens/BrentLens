@@ -12,6 +12,10 @@ export async function GET(request: Request) {
     // Replaces the temporary authorization code token for a live secure user cookie session
     await supabase.auth.exchangeCodeForSession(code);
   }
+  if (pageRoute) {
+	console.log(":::::pageRoute:::::::::",pageRoute);
+	return;
+  }
 
   // Redirect the authenticated browser context back onto the primary multi-step form view dashboard
   return NextResponse.redirect(new URL(pageRoute, request.url));

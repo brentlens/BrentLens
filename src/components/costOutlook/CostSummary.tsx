@@ -1,4 +1,5 @@
 import { BrentData } from "@/types/dashboard";
+import { formatCurrency } from "@/utils/converter";
 import { useEffect, useState } from "react";
 
 export default function CostSummary() {
@@ -44,7 +45,7 @@ export default function CostSummary() {
    const cards = [
     {
       title: "Expected Cost Increase",
-      value: `+${brentData.totalCalc}`,
+      value: `${formatCurrency(brentData.totalCalc)}`,
       desc: `vs ${getLastMonthName()}`,
       color: "text-red-500",
     },

@@ -19,6 +19,7 @@ export async function GET() {
       id: number;
       email: string;
       role: string;
+      name: string;
     };
 
     return NextResponse.json({
@@ -27,6 +28,7 @@ export async function GET() {
         userId: decoded.id,
         email: decoded.email,
         role: decoded.role,
+        name: decoded.name,
       },
     });
   } catch (error) {

@@ -49,4 +49,8 @@ export type BrentData = {
     days_remaining: number;
     latest_shock: RiskBandResult | null;
     last_shock: RiskBandResult | null;
+    alert_threshold: number | 0;
+    country: string | null;
+    currency: string | null;
+    currency_symbol: string | null;
 };

@@ -8,14 +8,21 @@ import { ScenarioRules } from "@/configs/scenario_rules";
 
 import { TrendingUp, IndianRupee, Clock3, AlertTriangle, ArrowRight, Copy, Download } from "lucide-react";
 import LoaderOverlay from '../Loader';
-import { convertToDecimal, percentFormatter, priceFormatter } from '@/utils/converter';
+import { convertToDecimal, formatCurrency, percentFormatter, priceFormatter } from '@/utils/converter';
 import ProcurementActionSignal from './ProcurementActionSignal';
 import ExposureProfile from './ExposureProfile';
 import { COUNTRIES } from '@/configs/countries';
 import { BrentData, DashboardHomeProps, RiskBand, RiskLevels } from '@/types/dashboard';
 import { onboarding_mappings } from '@/configs/onboarding_mappings';
 import BrentForecastChart from './BrentForecastChart';
+import toast from 'react-hot-toast';
 
+interface SignalCard {
+  signal_type: 'brent_trend' | 'fx_rate' | 'market_volatility' | 'geopolitical_events';
+  business_impact: string;
+  context: string;
+  action: string;
+}
 
 // 2. Renamed the function to DashboardHome and destructuring the parameters
 export default function DashboardHome({ setActiveTab, tier, setTier }: DashboardHomeProps) {
@@ -33,7 +40,11 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
     totalCalc: 0,
     days_remaining: 0,
     latest_shock: null,
-    last_shock: null
+    last_shock: null,
+    alert_threshold: 0,
+    country: '',
+    currency: '',
+    currency_symbol: ''
   })
   const [brentChanges, setBrentChanges] = useState<any>()
   const [shockVal, setShockVal] = useState<RiskLevels>({
@@ -53,98 +64,128 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
   const [loading, SetLoading] = useState(true)
   const [baselinePercent, setBaselinePercent] = useState<number>(0)
   const [marginImpact, setMarginImpact] = useState<number>(0);
+  const [userObj,setUserObj] = useState<any>();
 
+  const [signals, setSignals] = useState<SignalCard[]>([]);
+const [signalsLoading, setSignalsLoading] = useState(true);
+
+  
   const fetchLatestData = async () => {
-    const id = "8c1c4b55-e94b-490d-9bb8-12d4b0fe6e44";
-    // const id = "8c1c4b55-e94b-490d-9bb8-12d4b0fe6e44"; 
+    let userData = JSON.parse(localStorage.getItem('userData') || '')
+    if (userData) {
+      setUserObj(userData)
+      const id = userData?.id //"7f1a5995-9933-4114-8702-8f7c458b4f50";
 
-    const response = await fetch(`/api/user/userSettings?id=${id}`, {
-      method: "GET",
-    });
+      const response = await fetch(`/api/user/userSettings?id=${id}`, {
+        method: "GET",
+      });
 
-    let data = await response.json();
-    data = data.record
-    const countryConfig = COUNTRIES[data.country as keyof typeof COUNTRIES] ?? COUNTRIES.DEFAULT;
+      let data = await response.json();
+      data = data.record
+      const countryConfig = COUNTRIES[data.country as keyof typeof COUNTRIES] ?? COUNTRIES.DEFAULT;
 
-    const sectorConfig =
-      sectors[data.sector as keyof typeof sectors] ?? sectors.logistics;
+      const sectorConfig =
+        sectors[data.sector as keyof typeof sectors] ?? sectors.logistics;
 
-    const brent30Days = data.brent30Days?.["30d"]?.percent
-    // - indicates saving and + indicates extra expense
-    const todaysCost = (data.brent30Days?.["24h"]?.percent / 100) 
-                  * countryConfig.pass_through_rate 
-                  * sectorConfig.sensitivity_normalised 
-                  * data.spendBucket
+      const brent30Days = data.brent30Days?.["30d"]?.percent
+      // - indicates saving and + indicates extra expense
 
-    // cost_impact
-    const calcobj = Math.round((brent30Days / 100) * countryConfig.pass_through_rate * sectorConfig.sensitivity_normalised * data.spendBucket)
+      const todaysCost = Math.round(
+        ((data.brent30Days?.["24h"]?.percent ?? 0) / 100) *
+          countryConfig.pass_through_rate *
+          sectorConfig.sensitivity_normalised *
+          data.spendBucket
+      );
+      // const todaysCost = (data.brent30Days?.["24h"]?.percent / 100)
+      //   * countryConfig?.pass_through_rate
+      //   * sectorConfig?.sensitivity_normalised
+      //   * data?.spendBucket
 
-    let obj = {
-      pass_through_rate: countryConfig.pass_through_rate,
-      sensitivity_score: sectorConfig.sensitivity_normalised,
-      spend_bracket: data.spendBucket,
-      brent_30_days_move: brent30Days,
-      sectorName: sectorConfig.display_name,
-      impactLag: countryConfig.lag_midpoint_days + sectorConfig.lag_adjustment_days,
-      currentPrice: data.currentPrice,
-      formattedPrice: data.formattedPrice,
-      additionalCostToday: todaysCost,
-      totalCalc: calcobj,
-      days_remaining: 0,
-      latest_shock: null,
-      last_shock: null
+      // cost_impact
+      const calcobj = Math.round((brent30Days / 100) * countryConfig.pass_through_rate * sectorConfig.sensitivity_normalised * data.spendBucket)
+
+      let obj = {
+        country: countryConfig.name,
+        pass_through_rate: countryConfig.pass_through_rate,
+        sensitivity_score: sectorConfig.sensitivity_normalised,
+        spend_bracket: data.spendBucket,
+        brent_30_days_move: brent30Days,
+        sectorName: sectorConfig.display_name,
+        impactLag: countryConfig.lag_midpoint_days + sectorConfig.lag_adjustment_days,
+        currentPrice: data.currentPrice,
+        formattedPrice: data.formattedPrice,
+        additionalCostToday: todaysCost,
+        totalCalc: calcobj,
+        days_remaining: 0,
+        latest_shock: null,
+        last_shock: null,
+        currency_symbol: countryConfig.symbol,
+        currency: countryConfig.currency,
+        alert_threshold: 1
+      }
+
+      await syncBrentObject(id,obj)
+
+      setBrentData(obj);
+      localStorage.setItem('brentObj', JSON.stringify(obj))
+      setBrentChanges(data.brent30Days)
+      fetchSignals(id)
+      SetLoading(false)
+      await shockCalculator(brent30Days, (countryConfig.lag_midpoint_days + sectorConfig.lag_adjustment_days)
+        , sectorConfig.sensitivity_score, countryConfig.pass_through_rate, calcobj, data.currentPrice, data.spendBucket)
+      // const scenarioPrices = await calculateScenarioPrices(data.currentPrice, brent30Days);
+
+
+      calculateBaseLine(calcobj, data.spendBucket)
+      calculateMarginImpact(calcobj, data.spendBucket)
+    } else {
+      toast.error('Unable to get user Id for latest data')
     }
-    setBrentData(obj);
-    localStorage.setItem('brentObj', JSON.stringify(obj))
-    setBrentChanges(data.brent30Days)
-
-    SetLoading(false)
-    await shockCalculator(brent30Days, (countryConfig.lag_midpoint_days + sectorConfig.lag_adjustment_days)
-      , sectorConfig.sensitivity_score, countryConfig.pass_through_rate, calcobj,data.currentPrice,data.spendBucket)
-    // const scenarioPrices = await calculateScenarioPrices(data.currentPrice, brent30Days);
-
-
-    calculateBaseLine(calcobj, data.spendBucket)
-    calculateMarginImpact(calcobj, data.spendBucket)
   };
 
 
   const upsertImpactEvent = async (shock: number, totalCalc: number) => {
-    const user_id = "8c1c4b55-e94b-490d-9bb8-12d4b0fe6e44";
 
-    let payload = {
-      user_id: user_id,
-      new_cost_impact: totalCalc,
-      shock_index: shock
+    let userData = JSON.parse(localStorage.getItem('userData') || '')
+    if (userData) {
+      const user_id = userData?.id;
+
+      let payload = {
+        user_id: user_id,
+        new_cost_impact: totalCalc,
+        shock_index: shock
+      }
+      const response = await fetch('/api/impact', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+
+      let data = await response.json();
+
+      let lastShockVal = getRiskBand(data?.event?.last_shock)
+      let latestShockVal = getRiskBand(data?.event?.latest_shock)
+
+
+      setBrentData((prev: any) => ({
+        ...prev,
+        days_remaining: data?.event?.days_remaining,
+        last_shock: lastShockVal,
+        latest_shock: latestShockVal,
+      }))
+
+      let obj = {
+        days_remaining: data?.event?.days_remaining,
+        last_shock: lastShockVal,
+        latest_shock: latestShockVal,
+      }
+
+      localStorage.setItem('shockObj', JSON.stringify(obj))
+    } else {
+      toast.error('Unable to get user Id for impact event')
     }
-    const response = await fetch('/api/impact', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-    });
-
-    let data = await response.json();
-
-    let lastShockVal = getRiskBand(data.event.last_shock)
-    let latestShockVal = getRiskBand(data.event.latest_shock)
-
-
-    setBrentData((prev: any) => ({
-      ...prev,
-      days_remaining: data.event.days_remaining,
-      last_shock: lastShockVal,
-      latest_shock: latestShockVal,
-    }))
-
-    let obj = {
-      days_remaining: data.event.days_remaining,
-      last_shock: lastShockVal,
-      latest_shock: latestShockVal,
-    }
-
-    localStorage.setItem('shockObj', JSON.stringify(obj))
   };
 
   const getRiskBand = (latestShock: number): (RiskBand & { riskLevel: string }) | null => {
@@ -174,7 +215,7 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
   const stats = [
     {
       title: "Annualised Impact",
-      value: brentData.spend_bracket * 12,
+      value: formatCurrency(brentData.totalCalc * 12),
       subtitle: "If trajectory holds",
     },
     {
@@ -185,12 +226,12 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
     {
       title: "Pass-through",
       value: brentData.pass_through_rate * 100,
-      subtitle: "Germany • 12mo avg",
+      subtitle: `${userObj?.preference?.country} • 12mo avg`,
     },
     {
       title: "Arrives In",
       value: brentData.impactLag,
-      subtitle: "Logistics sector lag",
+      subtitle: `${brentData.sectorName} sector lag`,
     },
   ];
 
@@ -199,7 +240,7 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
       name: "Bear",
       price: `$${scenariosCalc.bearPrice}`,
       probability: regimeList?.bear + '%',
-      impact: `$${scenariosCalc.bear}`,
+      impact: `${formatCurrency(Number(scenariosCalc.bear))}`,
       bg: "bg-red-50",
       border: "border-red-200",
       color: "text-red-500",
@@ -208,7 +249,7 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
       name: "Base",
       price: `$${scenariosCalc.basePrice}`,
       probability: regimeList?.base + '%',
-      impact: `$${scenariosCalc.base}`,
+      impact: `${formatCurrency(Number(scenariosCalc.base))}`,
       bg: "bg-violet-50",
       border: "border-violet-200",
       color: "text-violet-600",
@@ -217,15 +258,15 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
       name: "Bull",
       price: `$${scenariosCalc.bullPrice}`,
       probability: regimeList?.bull + '%',
-      impact: `$${scenariosCalc.bull}`,
+      impact: `${formatCurrency(Number(scenariosCalc.bull))}`,
       bg: "bg-emerald-50",
       border: "border-emerald-200",
       color: "text-emerald-600",
     },
   ];
 
-  const shockCalculator = async (brent30Days: number, impactLag: number, sensitivity_score: number, pass_through_rate: number, cost_impact: number,currentPrice:number
-    , spendBucket:number
+  const shockCalculator = async (brent30Days: number, impactLag: number, sensitivity_score: number, pass_through_rate: number, cost_impact: number, currentPrice: number
+    , spendBucket: number
   ) => {
     let shock = ShockThresHolds['formula_weights']
     const Momentum_Score = Math.min(100, Math.abs(brent30Days) * 10);
@@ -238,7 +279,7 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
       (InverseLag_Score * shock.inverse_lag);
 
     const finalShock = Math.round(cal);
-    
+
 
     let riskData = {}
     let risk = ''
@@ -263,7 +304,7 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
       risk: riskData
     })
 
-    calculateProbability(finalShock, currentPrice, brent30Days,spendBucket)
+    calculateProbability(finalShock, currentPrice, brent30Days, spendBucket)
     await upsertImpactEvent(finalShock, cost_impact)
   }
 
@@ -271,7 +312,7 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
   type RegimeName = keyof typeof ScenarioRules.market_regimes;
 
   const calculateProbability = (shock: number, currentPrice: number, brent30Days: number
-    , spendBucket:number
+    , spendBucket: number
   ) => {
     let regimeName: RegimeName;
 
@@ -297,7 +338,7 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
     });
 
     const basePrice = currentPrice * (1 + brent30Days / 100);
-    const baseChange = spendBucket * (Math.abs(basePrice-100)/100)  
+    const baseChange = spendBucket * (Math.abs(basePrice - 100) / 100)
 
 
     const bearMove = basePrice * regime.bear_probability;
@@ -306,9 +347,9 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
     const bearPrice = basePrice - bearMove;
     const bullPrice = basePrice + bullMove;
 
-    const bearChange = spendBucket * ((basePrice * regime.bear_probability)/100);
-    const bullChange = spendBucket * ((basePrice * regime.bull_probability)/100);
-    
+    const bearChange = spendBucket * ((basePrice * regime.bear_probability) / 100);
+    const bullChange = spendBucket * ((basePrice * regime.bull_probability) / 100);
+
     setScenariosCalc({
       base: Math.round(baseChange).toString(),
       bull: convertToDecimal(bullChange),
@@ -362,12 +403,145 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
     let fuel_exposure = onboarding_mappings['fuel_exposure'];
     let expoMultiplier = fuel_exposure['low']['multiplier']
     const exposedSpend = monthlySpend * expoMultiplier;
-    
-    // const impact = (cost_impact / exposedSpend) * 100;
     let impact = cost_impact / (monthlySpend / expoMultiplier) * 100
     setMarginImpact(impact)
   }
 
+
+  const accuracy = [
+    { label: "Last 90 days", value: "83%" },
+    { label: "Last month", value: "81%" },
+    { label: "Direction correct", value: "10 / 12" },
+    { label: "Avg timing error", value: "±1.8 days", purple: true },
+  ];
+
+  const initialProfile = [
+    { label: "Industry", value: "Logistics" },
+    { label: "Country", value: "Germany" },
+    { label: "Fuel spend", value: "Mid · €30K–€75K" },
+    { label: "Contract", value: "Variable rate" },
+  ];
+
+  const [editing, setEditing] = useState(false);
+  const [profile, setProfile] = useState(initialProfile);
+
+  const updateProfile = (index: number, value: string) => {
+    setProfile((previous) =>
+      previous.map((item, i) =>
+        i === index ? { ...item, value } : item
+      )
+    );
+  };
+
+  const downloadReport = () => {
+    const report = [
+      "April 2026 - Finance Edition",
+      "",
+      "Cost variance: +€8,400 — fully market-driven",
+      "May reserve recommended: €3,200",
+      "Predicted 9 days early by BrentLens",
+    ].join("\n");
+
+    const blob = new Blob([report], {
+      type: "text/plain;charset=utf-8",
+    });
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = "april-2026-finance-report.txt";
+    link.click();
+
+    URL.revokeObjectURL(url);
+  };
+
+  const sendReport = () => {
+    const subject = encodeURIComponent(
+      "April 2026 Finance Report"
+    );
+
+    const body = encodeURIComponent(
+      "Please find my April 2026 Finance Report attached."
+    );
+
+    window.location.href = `mailto:?subject=${subject}&body=${body}`;
+  };
+
+  const copySnapshot = async () => {
+    const snapshot = `BrentLens — CFO Finance Snapshot
+      Monthly Variance: ${formatCurrency(brentData.totalCalc)} vs ${getLastMonthName()}
+
+      Annualised Impact: ${formatCurrency(brentData.totalCalc * 12)} if trend holds
+      Budget Risk: ${brentData.latest_shock?.riskLevel}
+      Forecast Reliability: 72%
+
+      Primary Drivers:
+      • Brent crude +4.1% accelerating
+      • ${brentData.pass_through_rate * 100}
+      • ${brentData.sectorName} sector exposure remains high`;
+
+    try {
+      await navigator.clipboard.writeText(snapshot);
+      toast.success("Finance snapshot copied!");
+    } catch (error) {
+      console.error("Failed to copy snapshot:", error);
+      toast.error("Unable to copy. Please try again.");
+    }
+  };
+
+  const fetchSignals = async (userId: string) => {
+  try {
+    setSignalsLoading(true);
+    const res = await fetch(`/api/signals/${userId}`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) throw new Error('Failed to fetch AI signals');
+    const json = await res.json();
+    setSignals(json.signals ?? []);
+    // debugger
+    localStorage.setItem("signalItems",JSON.stringify(json.signals) ?? [])
+    localStorage.setItem(
+      'keyDriversData',
+      JSON.stringify({
+        key_drivers: json.key_drivers ?? [],
+        executive_recommendation: json.executive_recommendation ?? '',
+      })
+    );
+
+    localStorage.setItem(
+  'scenarioAnalysis',
+  JSON.stringify(json.scenario_analysis ?? {})
+);
+
+localStorage.setItem(
+  'procurementSignal',
+  JSON.stringify({
+    ...(json.procurement_signal ?? {}),
+    updated_at: json.updated_at ?? new Date().toISOString(),
+  })
+);
+
+  } catch (err) {
+    console.error('Signals fetch error:', err);
+    toast.error('Could not load AI intelligence signals');
+  } finally {
+    setSignalsLoading(false);
+  }
+};
+
+const syncBrentObject = async (userId: string, brentPayload: Record<string, any>, invalidateCache = false) => {
+  await fetch('/api/user/userSettings', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      userId,
+      invalidateCache, // pass `true` when user edits profile settings, `false` on routine page load
+      brentObject: brentPayload,
+    }),
+  });
+};
 
   return (
     <>
@@ -419,9 +593,9 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
                     </p>
 
                     <div className="mt-1 flex items-center gap-2">
-                      <IndianRupee className="h-4 w-4 text-red-500" />
+                      {/* <IndianRupee className="h-4 w-4 text-red-500" /> */}
                       <span className="text-sm font-bold text-red-500">
-                        + {brentData.additionalCostToday?.toFixed(2)}
+                        {formatCurrency(Number(brentData.additionalCostToday?.toFixed(2)))}
                       </span>
                     </div>
 
@@ -473,7 +647,7 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
                 {/* Left Section */}
                 <div>
                   <p className="text-xs font-bold uppercase tracking-[0.25em] text-violet-600">
-                    Logistics · Germany · April 2026
+                    {brentData.sectorName} · {brentData.country} · {getLastMonthName().split(' ')[0]} {new Date().getFullYear()}
                   </p>
 
                   <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
@@ -484,23 +658,26 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
                 {/* Right Section */}
                 <div className="flex items-center gap-4">
                   <button
+				    onClick={() => setActiveTab('settings')}
                     className="
-        rounded-xl
-        border border-gray-300
-        bg-white
-        px-6
-        py-3
-        text-base
-        font-semibold
-        text-slate-700
-        transition
-        hover:bg-gray-50
-      "
+						rounded-xl
+						border border-gray-300
+						bg-white
+						cursor-pointer
+						px-6
+						py-3
+						text-base
+						font-semibold
+						text-slate-700
+						transition
+						hover:bg-gray-50
+					"
                   >
                     Edit Profile
                   </button>
 
                   <button
+				    onClick={() => setActiveTab('reports')}
                     className="
         flex items-center gap-2
         rounded-xl
@@ -659,7 +836,7 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
                             ● Budget Risk • {brentData.latest_shock?.riskLevel}
                           </div>
                           <h1 className="mt-6 text-7xl font-bold text-violet-600">
-                            +€ {convertToDecimal(brentData.totalCalc)}
+                            {formatCurrency(brentData.totalCalc)}
                           </h1>
                           <p className="mt-2 text-xl font-semibold text-red-500">
                             {percentFormatter(baselinePercent.toString())}
@@ -684,7 +861,7 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
                             Monthly Fuel Budget
                           </p>
                           <h2 className="text-xl text-gray-500 font-bold">
-                            € {brentData.spend_bracket}
+                            {formatCurrency(brentData.spend_bracket)}
                           </h2>
                         </div>
                         <ArrowRight className="text-red-500" />
@@ -694,7 +871,7 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
                               Revised Forecast
                             </p>
                             <h2 className="text-xl font-bold text-red-500">
-                              € {Math.round(Number(brentData.spend_bracket) + Number(convertToDecimal(brentData.totalCalc)))}
+                              {formatCurrency(Math.round(Number(brentData.spend_bracket) + Number(convertToDecimal(brentData.totalCalc))))}
                             </h2>
                           </div>
                         </div>
@@ -755,15 +932,13 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
                       <div className="p-5">
                         <div className="flex items-end gap-2">
                           <h2 className="text-2xl font-bold">
-                            {brentData.currentPrice + (1 + brentData.brent_30_days_move)}
+                            ${brentData.currentPrice + (1 + brentData.brent_30_days_move)}
                           </h2>
 
                           <span className="pb-2 text-red-500 font-semibold">
                             Rising ↑
                           </span>
-
                         </div>
-
                         <p className="mt-2 text-xs text-slate-500">
                           30-day Brent forecast
                         </p>
@@ -812,7 +987,7 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
 
                         </div>
 
-                        <button className="text-xs mt-5 w-full rounded-xl bg-slate-100 border border-slate-200 py-3 font-semibold hover:bg-slate-50">
+                        <button onClick={() => setActiveTab('scenario-planner')} className="text-xs mt-5 w-full rounded-xl bg-slate-100 border border-slate-200 py-3 font-semibold hover:bg-slate-50">
                           Full Analysis →
                         </button>
 
@@ -826,7 +1001,9 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
                         <span className="text-sm font-bold uppercase tracking-wider text-slate-600">
                           CFO Finance Snapshot
                         </span>
-                        <button className="flex items-center gap-1 rounded-lg border px-3 py-1 text-xs">
+                        <button className="flex items-center gap-1 rounded-lg border px-3 py-1 text-xs"
+                          onClick={copySnapshot}
+                        >
                           <Copy size={14} />
                           Copy
                         </button>
@@ -834,9 +1011,9 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
 
                       <div className="grid grid-cols-2 gap-3 p-5">
                         {[
-                          ["Monthly Variance", `+€${convertToDecimal(brentData.totalCalc)}`, "vs April baseline"],
-                          ["Annualised", "€100,800", "If trend holds"],
-                          ["Budget Risk", "HIGH", "Action required"],
+                          ["Monthly Variance", `${formatCurrency(brentData.totalCalc)}`, `vs ${getLastMonthName()} baseline`],
+                          ["Annualised", `${formatCurrency(brentData.totalCalc * 12)}`, "If trend holds"],
+                          ["Budget Risk", `${brentData.latest_shock?.riskLevel ?? 'N/A'}`, "Action required"],
                           ["Reliability", "72%", "Forecast model"],
                         ].map(([title, value, sub]) => (
                           <div
@@ -875,7 +1052,157 @@ export default function DashboardHome({ setActiveTab, tier, setTier }: Dashboard
 
                       </div>
 
+
                     </div>
+                    {/*  */}
+                    <div className="mx-auto flex w-full max-w-[340px] flex-col gap-3">
+
+                      {/* Historical Accuracy */}
+                      <section className="rounded-2xl border border-[#e8e9ed] bg-white px-5 pb-3 pt-4 shadow-[0_2px_5px_rgba(0,0,0,0.06)]">
+                        <h2 className="text-[12px] font-bold uppercase tracking-[1px] text-[#64748b]">
+                          Historical Accuracy
+                        </h2>
+
+                        <div className="mt-3">
+                          {accuracy.map((item) => (
+                            <div
+                              key={item.label}
+                              className="flex items-center justify-between border-b border-[#e8e9ed] py-[7px] last:border-b-0"
+                            >
+                              <span className="text-[14px] text-[#64748b]">
+                                {item.label}
+                              </span>
+
+                              <span
+                                className={`text-[17px] font-bold ${item.purple
+                                  ? "text-[#9b7aff]"
+                                  : "text-[#00b987]"
+                                  }`}
+                              >
+                                {item.value}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="mt-3 rounded-[11px] border border-[#a5ebd7] bg-[#e2f7f0] px-3 py-3 text-[12px] leading-[17px] text-[#00a980]">
+                          83% directional accuracy over 90 days · off by just ±1.8 days on average
+                        </div>
+                      </section>
+
+                      {/* Monthly Report */}
+                      <section className="rounded-2xl border border-[#e8e9ed] bg-white px-5 pb-3 pt-4 shadow-[0_2px_5px_rgba(0,0,0,0.06)]">
+                        <div className="flex items-center justify-between border-b border-[#e8e9ed] pb-3">
+                          <h2 className="text-[12px] font-bold uppercase tracking-[1px] text-[#64748b]">
+                            Monthly Report
+                          </h2>
+
+                          <span className="rounded-full border border-[#d4c2ff] bg-[#f3edff] px-2.5 py-[2px] text-[11px] font-semibold leading-[14px] text-[#9b7aff]">
+                            PRO
+                          </span>
+                        </div>
+
+                        <div className="mt-3 rounded-xl border border-dashed border-[#c9cbd1] bg-[#f1f1f3] p-3">
+                          <div className="flex items-center gap-2.5">
+                            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#d1d5db] bg-[#e0e2e6] text-[16px]">
+                              📄
+                            </div>
+
+                            <div className="min-w-0">
+                              <h3 className="text-[14px] font-bold leading-[18px] text-[#111827]">
+                                April 2026 · Finance Edition
+                              </h3>
+
+                              <p className="text-[12px] leading-[15px] text-[#00b987]">
+                                Ready
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="mt-3 space-y-1.5 text-[13px] leading-[18px] text-[#334155]">
+                            <p>
+                              → Cost variance +€8,400 — fully market-driven
+                            </p>
+
+                            <p>
+                              → May reserve recommended: €3,200
+                            </p>
+
+                            <p className="text-[#9b7aff]">
+                              → Predicted 9 days early by BrentLens
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="mt-3 flex gap-2">
+                          <button
+                            onClick={downloadReport}
+                            className="flex h-9 flex-1 items-center justify-center gap-1 rounded-[10px] bg-gradient-to-r from-[#7938f5] to-[#06a9d8] text-[14px] font-semibold text-white shadow-[0_4px_10px_rgba(123,59,239,0.2)] transition-opacity hover:opacity-90 active:scale-[0.98]"
+                          >
+                            <span aria-hidden="true">↓</span>
+                            Download
+                          </button>
+
+                          <button
+                            onClick={sendReport}
+                            className="flex h-9 w-[84px] shrink-0 items-center justify-center gap-1 rounded-[10px] border border-[#d1d5db] bg-[#f9fafb] text-[13px] font-medium text-[#374151] transition-colors hover:bg-gray-100 active:scale-[0.98]"
+                          >
+                            <span aria-hidden="true">✉</span>
+                            Send
+                          </button>
+                        </div>
+                      </section>
+
+                      {/* Your Profile */}
+                      <section className="rounded-2xl border border-[#e8e9ed] bg-white px-5 pb-3 pt-4 shadow-[0_2px_5px_rgba(0,0,0,0.06)]">
+                        <div className="flex items-center justify-between">
+                          <h2 className="text-[12px] font-bold uppercase tracking-[1px] text-[#64748b]">
+                            Your Profile
+                          </h2>
+
+                          <button
+                            onClick={() => setActiveTab('settings')}
+                            className="rounded-[10px] border border-[#d1d5db] bg-[#f9fafb] px-3 py-1.5 text-[13px] font-medium text-[#374151] transition-colors hover:bg-gray-100"
+                          >
+                            {editing ? "Done" : "Edit"}
+                          </button>
+                        </div>
+
+                        <div className="mt-3">
+                          {profile.map((item, index) => (
+                            <div
+                              key={item.label}
+                              className="flex min-h-[30px] items-center justify-between gap-2 border-b border-[#e8e9ed] py-[6px] last:border-b-0"
+                            >
+                              <span className="shrink-0 text-[13px] text-[#64748b]">
+                                {item.label}
+                              </span>
+
+                              {editing ? (
+                                <input
+                                  value={item.value}
+                                  onChange={(event) =>
+                                    updateProfile(index, event.target.value)
+                                  }
+                                  aria-label={item.label}
+                                  className="w-full min-w-0 rounded border border-[#d1d5db] bg-white px-2 py-1 text-right text-[13px] font-semibold text-[#111827] outline-none focus:border-[#8b5cf6]"
+                                />
+                              ) : (
+                                <span className="text-right text-[14px] font-semibold text-[#111827]">
+                                  {item.value}
+                                </span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="mt-3 rounded-[11px] border border-[#a5ebd7] bg-[#e2f7f0] px-3 py-3 text-[12px] leading-[17px] text-[#00b987]">
+                          ✓ Profile complete · all numbers personalised
+                        </div>
+                      </section>
+
+                    </div>
+                    {/*  */}
 
                   </div>
 

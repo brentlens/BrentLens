@@ -231,7 +231,7 @@ export default function DemoScenarioPlanner() {
         <div className="lg:col-span-5 bg-white rounded-3xl p-7 border border-slate-100 shadow-[0_8px_30px_rgba(0,0,0,0.04)]">
           <div className="mb-2">
             <span className="inline-block bg-indigo-600 text-white text-[12px] font-bold px-2 py-0.5 rounded tracking-wide">
-              Modelled Brent Price
+              Modelled Brent Price 
             </span>
             <div className="text-5xl font-black text-indigo-600 tracking-tight mt-1">
               ${brentPrice.toFixed(2)}

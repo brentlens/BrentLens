@@ -5,6 +5,7 @@ import { COUNTRIES } from '@/configs/countries';
 import { sectors } from '@/configs/sectors';
 import { createClient } from '@/lib/client';
 import { BrentData } from '@/types/dashboard';
+import { formatCurrency } from '@/utils/converter';
 import React, { useEffect, useState } from 'react';
 
 interface PriceStatusBarProps {
@@ -34,7 +35,8 @@ export const PriceStatusBar: React.FC<PriceStatusBarProps> = ({
     days_remaining: 0,
     latest_shock: null,
     last_shock: null
-  })
+  });
+
   const formatTime = (dateString?: string) => {
     if (!dateString) return 'Just now';
     const date = new Date(dateString);
@@ -50,15 +52,12 @@ export const PriceStatusBar: React.FC<PriceStatusBarProps> = ({
       setBrentPrice(record.price);
 
       if (record.changes) {
-        // Handle parsing safely if it arrives as a string or raw object
         const changesObj = typeof record.changes === 'string' ? JSON.parse(record.changes) : record.changes;
 
-        // 1. Map "24h" -> Brent Today
         if (changesObj?.["24h"]?.percent !== undefined) {
           setPriceChangePercent(changesObj["24h"].percent);
         }
 
-        // 2. Map "30d" -> Brent 30D
         if (changesObj?.["30d"]?.percent !== undefined) {
           setBrent30DPercent(changesObj["30d"].percent);
         }
@@ -67,81 +66,97 @@ export const PriceStatusBar: React.FC<PriceStatusBarProps> = ({
       setUpdatedAt(formatTime(record.created_at || record.updated_at));
     }
   };
-
   useEffect(() => {
-    let priceSubscription: any = null;
+    // 1. Fetch local storage data
+    fetchLatestData();
 
-    fetchLatestData()
+    // 2. Fetch the latest Brent crude price from Supabase once on mount
+    const fetchLatestPrice = async () => {
+      const supabase = createClient();
+      
+      const { data, error } = await supabase
+        .from('brentLens_brent_crude')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .single();
 
-
-    const initSupabaseAndSubscribe = async () => {
-      // Fixed top-level await bug by initializing inside the hook
-      const supabase = await createClient();
-
-      const fetchLatestPrice = async () => {
-        const { data, error } = await supabase
-          .from('brentLens_brent_crude')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .single();
-
-        if (!error && data) {
-          updatePriceStates(data);
-        }
-      };
-
-      await fetchLatestPrice();
-
-      priceSubscription = supabase
-        .channel('brent-price-realtime')
-        .on(
-          'postgres_changes',
-          {
-            event: 'INSERT',
-            schema: 'public',
-            table: 'brentLens_brent_crude',
-          },
-          (payload) => {
-            updatePriceStates(payload.new);
-          }
-        )
-        .subscribe();
-    };
-
-    initSupabaseAndSubscribe();
-
-    return () => {
-      if (priceSubscription) {
-        // Automatically unsubscribes when the component unmounts
-        createClient().then((supabase:any) => {
-          supabase.removeChannel(priceSubscription);
-        });
+      if (!error && data) {
+        updatePriceStates(data);
+      } else {
+        console.error("Error fetching latest price:", error);
       }
     };
 
-
+    fetchLatestPrice();
   }, []);
 
-  const fetchLatestData = async () => {
+//   useEffect(() => {
+//     let priceSubscription: any = null;
+//     let supabaseInstance: any = null;
 
-    let brentObj = JSON.parse(localStorage.getItem('brentObj') || '');
-    let shockObj = JSON.parse(localStorage.getItem('shockObj') || '')
+//     fetchLatestData();
+
+//     const initSupabaseAndSubscribe = async () => {
+//       // Initialize client synchronously 
+//       supabaseInstance = createClient();
+
+//       const fetchLatestPrice = async () => {
+//         const { data, error } = await supabaseInstance
+//           .from('brentLens_brent_crude')
+//           .select('*')
+//           .order('created_at', { ascending: false })
+//           .limit(1)
+//           .single();
+
+//         if (!error && data) {
+//           updatePriceStates(data);
+//         }
+//       };
+
+//       await fetchLatestPrice();
+
+//       // FIXED: Chain .on() BEFORE .subscribe()
+//       priceSubscription = supabaseInstance
+//         .channel('brent-price-realtime')
+//         .on(
+//           'postgres_changes',
+//           {
+//             event: 'INSERT',
+//             schema: 'public',
+//             table: 'brentLens_brent_crude',
+//           },
+//           (payload) => {
+//             updatePriceStates(payload.new);
+//           }
+//         )
+//         .subscribe();
+//     };
+
+//     initSupabaseAndSubscribe();
+
+//     // Clean up using the captured instance without calling .then()
+//     return () => {
+//       if (priceSubscription && supabaseInstance) {
+//         supabaseInstance.removeChannel(priceSubscription);
+//       }
+//     };
+//   }, []);
+
+  const fetchLatestData = async () => {
+    let brentObj = JSON.parse(localStorage.getItem('brentObj') || '{}');
+    let shockObj = JSON.parse(localStorage.getItem('shockObj') || '{}');
     if (brentData) {
       setBrentData({
         ...brentObj,
         ...shockObj
-      })
+      });
     }
   };
 
-  // Logical Helpers
   const isTodayIncreased = priceChangePercent > 0;
   const is30DIncreased = brent30DPercent > 0;
 
-  // Color mappings based on user criteria:
-  // Increased price (+) = Red (Loss/Bad)
-  // Decreased price (-) = Green (Gain/Good)
   const todayColor = isTodayIncreased ? 'var(--red, #F43F5E)' : 'var(--green, #10B981)';
   const thirtyDayColor = is30DIncreased ? 'var(--red, #F43F5E)' : 'var(--green, #10B981)';
 
@@ -150,8 +165,7 @@ export const PriceStatusBar: React.FC<PriceStatusBarProps> = ({
       <div className="biz-item">
         <div className="biz-l">Expected Cost Impact</div>
         <div className="biz-v"><span className="up">
-          {/* +&euro;8,400 */}
-          +${brentData.totalCalc}
+          {formatCurrency( brentData.totalCalc)}
         </span>
         </div>
         <div className="biz-s">This month</div>
@@ -160,7 +174,6 @@ export const PriceStatusBar: React.FC<PriceStatusBarProps> = ({
       <div className="biz-item">
         <div className="biz-l">Budget Risk</div>
         <div className="biz-v"><span className="up">
-          {/* HIGH */}
           {brentData.latest_shock?.riskLevel ?? 'N/A'}
         </span>
         </div>
@@ -170,7 +183,6 @@ export const PriceStatusBar: React.FC<PriceStatusBarProps> = ({
       <div className="biz-item">
         <div className="biz-l">Time to Impact</div>
         <div className="biz-v"><span className="up">
-          {/* 9 days */}
           {brentData.days_remaining} days
         </span>
         </div>

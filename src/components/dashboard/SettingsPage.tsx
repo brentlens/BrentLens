@@ -1,6 +1,8 @@
+/* eslint-disable react-hooks/set-state-in-effect */
+/* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import {
   User,
   Bell,
@@ -9,24 +11,70 @@ import {
   Code,
   ChevronDown,
 } from "lucide-react";
+import toast from "react-hot-toast";
+// Update this import path to match where COUNTRIES and sectors live in your project:
+// import { COUNTRIES, sectors } from "@/configs/brentConfig";
 
 type TabType = "Profile" | "Alerts" | "Team" | "Billing" | "API Keys";
 
-export default function SettingsPage() {
+const INDUSTRY_OPTIONS = [
+  { value: "logistics", label: "Logistics" },
+  { value: "maritime", label: "Maritime" },
+  { value: "manufacturing", label: "Manufacturing" },
+  { value: "construction", label: "Construction" },
+  { value: "agribusiness", label: "Agribusiness" },
+  { value: "aviation", label: "Aviation" },
+];
+
+const COUNTRY_OPTIONS = [
+  { value: "DE", label: "Germany" },
+  { value: "GB", label: "United Kingdom" },
+  { value: "FR", label: "France" },
+  { value: "NL", label: "Netherlands" },
+  { value: "PL", label: "Poland" },
+  { value: "ES", label: "Spain" },
+  { value: "IT", label: "Italy" },
+  { value: "US", label: "United States" },
+  { value: "CA", label: "Canada" },
+  { value: "AU", label: "Australia" },
+  { value: "SA", label: "Saudi Arabia" },
+  { value: "AE", label: "UAE" },
+  { value: "IN", label: "India" },
+  { value: "SG", label: "Singapore" },
+  { value: "JP", label: "Japan" },
+  { value: "KR", label: "South Korea" },
+  { value: "BR", label: "Brazil" },
+  { value: "ZA", label: "South Africa" },
+  { value: "DEFAULT", label: "Other" },
+];
+
+const FUEL_SPEND_OPTIONS = [
+  { value: 30000, label: "Less than $50,000" },
+  { value: 125000, label: "$50,000 – $250,000" },
+  { value: 500000, label: "$250,000 – $1,000,000" },
+  { value: 1500000, label: "More than $1,000,000" },
+];
+
+export default function SettingsPage({
+  COUNTRIES = {},
+  sectors = {},
+}: {
+  COUNTRIES?: Record<string, any>;
+  sectors?: Record<string, any>;
+}) {
   const [activeTab, setActiveTab] = useState<TabType>("Profile");
+  const [profileLoading, setProfileLoading] = useState<boolean>(false);
+  const [savingProfile, setSavingProfile] = useState<boolean>(false);
 
   // --- FORM STATES ---
-  // Profile Tab
   const [profileForm, setProfileForm] = useState({
-    industry: "Logistics",
-    country: "Germany",
-    monthlyFuelSpend: "$50K – $250K",
-    contractType: "Variable rate",
-    fullName: "Aakash Kumar",
-    workEmail: "aakash@company.com",
+    industry: "logistics",
+    country: "DE",
+    fuelSpendValue: 30000,
+    fullName: "",
+    workEmail: "",
   });
 
-  // Alerts Tab
   const [alertsForm, setAlertsForm] = useState({
     budgetRiskIncreased: true,
     brentThresholdCrossed: true,
@@ -37,8 +85,242 @@ export default function SettingsPage() {
     brentPriceThreshold: "87.50",
   });
 
-  // Active Plan Tier Switcher (Bottom Right Preview)
-  const [activePlanTier, setActivePlanTier] = useState<"Starter" | "Pro" | "Business">("Pro");
+  const syncBrentObject = async (
+    userId: string,
+    brentPayload: Record<string, any>,
+    invalidateCache = false
+  ) => {
+    await fetch("/api/user/userSettings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        userId,
+        invalidateCache,
+        brentObject: brentPayload,
+      }),
+    });
+  };
+
+  const refreshAndSyncBrentObj = async (
+    userId: string,
+    updatedPref: {
+      country: { label: string; value: string };
+      industry: { label: string; value: string };
+      fuelSpend: { label: string; value: number };
+    }
+  ) => {
+    const settingsRes = await fetch(
+      `/api/user/userSettings?id=${encodeURIComponent(userId)}`,
+      { method: "GET", cache: "no-store" }
+    );
+    if (!settingsRes.ok) return null;
+
+    const settingsJson = await settingsRes.json();
+    const record = settingsJson?.record ?? {};
+
+    const countryKey = updatedPref.country.value || record.country;
+    const sectorKey = updatedPref.industry.value || record.sector || "logistics";
+    const spendBucket = Number(updatedPref.fuelSpend.value ?? record.spendBucket ?? 0);
+
+    const countryConfig =
+      COUNTRIES[countryKey as keyof typeof COUNTRIES] ??
+      COUNTRIES.DEFAULT ?? {
+        name: updatedPref.country.label,
+        pass_through_rate: 0.75,
+        lag_midpoint_days: 7,
+        symbol: "$",
+        currency: "USD",
+      };
+
+    const sectorConfig =
+      sectors[sectorKey as keyof typeof sectors] ??
+      sectors.logistics ?? {
+        display_name: updatedPref.industry.label,
+        sensitivity_normalised: 0.92,
+        lag_adjustment_days: 2,
+      };
+
+    const brent30Days = Number(record.brent30Days?.["30d"]?.percent ?? 0);
+    const todaysCost = Math.round(
+      ((record.brent30Days?.["24h"]?.percent ?? 0) / 100) *
+        countryConfig.pass_through_rate *
+        sectorConfig.sensitivity_normalised *
+        spendBucket
+    );
+
+    const calcobj = Math.round(
+      (brent30Days / 100) *
+        countryConfig.pass_through_rate *
+        sectorConfig.sensitivity_normalised *
+        spendBucket
+    );
+
+    const prevShock = (() => {
+      try {
+        return JSON.parse(localStorage.getItem("shockObj") || "null");
+      } catch {
+        return null;
+      }
+    })();
+
+    const updatedBrentObj = {
+      country: countryConfig.name,
+      pass_through_rate: countryConfig.pass_through_rate,
+      sensitivity_score: sectorConfig.sensitivity_normalised,
+      spend_bracket: spendBucket,
+      brent_30_days_move: brent30Days,
+      sectorName: sectorConfig.display_name,
+      impactLag:
+        countryConfig.lag_midpoint_days + sectorConfig.lag_adjustment_days,
+      currentPrice: record.currentPrice,
+      formattedPrice: record.formattedPrice,
+      additionalCostToday: todaysCost,
+      totalCalc: calcobj,
+      days_remaining: prevShock?.days_remaining ?? 0,
+      latest_shock: prevShock?.latest_shock ?? null,
+      last_shock: prevShock?.last_shock ?? null,
+      currency_symbol: countryConfig.symbol,
+      currency: countryConfig.currency,
+      alert_threshold: 1,
+    };
+
+    await syncBrentObject(userId, updatedBrentObj, true);
+    localStorage.setItem("brentObj", JSON.stringify(updatedBrentObj));
+
+    return updatedBrentObj;
+  };
+
+  const fetchUserProfile = useCallback(async () => {
+    try {
+      setProfileLoading(true);
+      const rawUser = localStorage.getItem("userData");
+      const parsedUser = rawUser ? JSON.parse(rawUser) : null;
+      const userId = parsedUser?.id;
+
+      if (!userId) return;
+
+      const res = await fetch(
+        `/api/user/profile?userId=${encodeURIComponent(userId)}`,
+        { cache: "no-store" }
+      );
+      if (!res.ok) return;
+
+      const { profile } = await res.json();
+      const pref =
+        typeof profile?.preference === "string"
+          ? JSON.parse(profile.preference || "{}")
+          : profile?.preference || {};
+
+      const matchedSpend =
+        FUEL_SPEND_OPTIONS.find(
+          (opt) => opt.value === Number(pref?.fuelSpend?.value)
+        ) ||
+        FUEL_SPEND_OPTIONS.find((opt) => opt.label === pref?.fuelSpend?.label) ||
+        FUEL_SPEND_OPTIONS[0];
+
+      setProfileForm({
+        industry: pref?.industry?.value || "logistics",
+        country: pref?.country?.value || "DE",
+        fuelSpendValue: matchedSpend.value,
+        fullName: profile?.name || parsedUser?.name || "",
+        workEmail: profile?.email || parsedUser?.email || "",
+      });
+    } catch (err) {
+      console.error("Failed to fetch user profile:", err);
+    } finally {
+      setProfileLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchUserProfile();
+  }, [fetchUserProfile]);
+
+  const saveUserProfile = async () => {
+    try {
+      setSavingProfile(true);
+      const rawUser = localStorage.getItem("userData");
+      const parsedUser = rawUser ? JSON.parse(rawUser) : null;
+      const userId = parsedUser?.id;
+
+      if (!userId) {
+        toast.error("User ID not found");
+        return;
+      }
+
+      const selectedCountry =
+        COUNTRY_OPTIONS.find((c) => c.value === profileForm.country) ||
+        COUNTRY_OPTIONS[0];
+      const selectedIndustry =
+        INDUSTRY_OPTIONS.find((i) => i.value === profileForm.industry) ||
+        INDUSTRY_OPTIONS[0];
+      const selectedSpend =
+        FUEL_SPEND_OPTIONS.find(
+          (s) => s.value === Number(profileForm.fuelSpendValue)
+        ) || FUEL_SPEND_OPTIONS[0];
+
+      const preferencePayload = {
+        country: {
+          label: selectedCountry.label,
+          value: selectedCountry.value,
+        },
+        industry: {
+          label: selectedIndustry.label,
+          value: selectedIndustry.value,
+        },
+        fuelSpend: {
+          label: selectedSpend.label,
+          value: selectedSpend.value,
+        },
+      };
+
+      const res = await fetch("/api/user/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId,
+          name: profileForm.fullName,
+          email: profileForm.workEmail,
+          preference: preferencePayload,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || "Failed to update profile");
+      }
+
+      const updatedBrentObj = await refreshAndSyncBrentObj(
+        userId,
+        preferencePayload
+      );
+
+      localStorage.setItem(
+        "userData",
+        JSON.stringify({
+          ...parsedUser,
+          name: data.profile.name,
+          email: data.profile.email,
+          preference: data.profile.preference,
+          ...(updatedBrentObj ? { brentObject: updatedBrentObj } : {}),
+        })
+      );
+
+      toast.success("Profile & Brent forecast updated");
+    } catch (err: any) {
+      toast.error(err?.message || "Could not save profile");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleTopSaveClick = () => {
+    if (activeTab === "Profile") {
+      saveUserProfile();
+    } else {
+      toast.success(`${activeTab} settings updated`);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] p-6 lg:p-10 font-sans relative">
@@ -56,9 +338,11 @@ export default function SettingsPage() {
         {/* Save Changes Button */}
         <button
           type="button"
-          className="px-6 py-2.5 bg-gradient-to-r from-[#6366F1] to-[#3B82F6] text-white text-sm font-semibold rounded-xl shadow-md shadow-indigo-200 hover:opacity-95 transition"
+          onClick={handleTopSaveClick}
+          disabled={savingProfile}
+          className="px-6 py-2.5 bg-gradient-to-r from-[#6366F1] to-[#3B82F6] text-white text-sm font-semibold rounded-xl shadow-md shadow-indigo-200 hover:opacity-95 disabled:opacity-60 transition cursor-pointer"
         >
-          Save Changes
+          {savingProfile ? "Saving..." : "Save Changes"}
         </button>
       </div>
 
@@ -110,9 +394,17 @@ export default function SettingsPage() {
             <>
               {/* Operational Profile Card */}
               <div className="bg-white rounded-2xl border border-slate-100 p-6 md:p-8 shadow-sm">
-                <h2 className="text-base font-bold text-[#0F172A] mb-5">
-                  Operational Profile
-                </h2>
+                <div className="flex items-center justify-between mb-5">
+                  <h2 className="text-base font-bold text-[#0F172A]">
+                    Operational Profile
+                  </h2>
+                  {profileLoading && (
+                    <span className="text-xs font-medium text-slate-400">
+                      Loading...
+                    </span>
+                  )}
+                </div>
+
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                   <div>
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
@@ -122,14 +414,18 @@ export default function SettingsPage() {
                       <select
                         value={profileForm.industry}
                         onChange={(e) =>
-                          setProfileForm({ ...profileForm, industry: e.target.value })
+                          setProfileForm({
+                            ...profileForm,
+                            industry: e.target.value,
+                          })
                         }
                         className="w-full bg-white border border-slate-200 rounded-xl py-3 px-4 text-sm font-medium text-slate-800 appearance-none focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                       >
-                        <option value="Logistics">Logistics</option>
-                        <option value="Aviation">Aviation</option>
-                        <option value="Maritime">Maritime</option>
-                        <option value="Manufacturing">Manufacturing</option>
+                        {INDUSTRY_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
                       </select>
                       <ChevronDown className="w-4 h-4 text-slate-400 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                     </div>
@@ -143,61 +439,43 @@ export default function SettingsPage() {
                       <select
                         value={profileForm.country}
                         onChange={(e) =>
-                          setProfileForm({ ...profileForm, country: e.target.value })
+                          setProfileForm({
+                            ...profileForm,
+                            country: e.target.value,
+                          })
                         }
                         className="w-full bg-white border border-slate-200 rounded-xl py-3 px-4 text-sm font-medium text-slate-800 appearance-none focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                       >
-                        <option value="Germany">Germany</option>
-                        <option value="United States">United States</option>
-                        <option value="United Kingdom">United Kingdom</option>
-                        <option value="India">India</option>
+                        {COUNTRY_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
                       </select>
                       <ChevronDown className="w-4 h-4 text-slate-400 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                     </div>
                   </div>
 
-                  <div>
+                  <div className="md:col-span-2">
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
                       Monthly Fuel Spend
                     </label>
                     <div className="relative">
                       <select
-                        value={profileForm.monthlyFuelSpend}
+                        value={profileForm.fuelSpendValue}
                         onChange={(e) =>
                           setProfileForm({
                             ...profileForm,
-                            monthlyFuelSpend: e.target.value,
+                            fuelSpendValue: Number(e.target.value),
                           })
                         }
                         className="w-full bg-white border border-slate-200 rounded-xl py-3 px-4 text-sm font-medium text-slate-800 appearance-none focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                       >
-                        <option value="$50K – $250K">$50K – $250K</option>
-                        <option value="<$50K">&lt;$50K</option>
-                        <option value="$250K – $1M">$250K – $1M</option>
-                        <option value=">$1M">&gt;$1M</option>
-                      </select>
-                      <ChevronDown className="w-4 h-4 text-slate-400 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-                      Contract Type
-                    </label>
-                    <div className="relative">
-                      <select
-                        value={profileForm.contractType}
-                        onChange={(e) =>
-                          setProfileForm({
-                            ...profileForm,
-                            contractType: e.target.value,
-                          })
-                        }
-                        className="w-full bg-white border border-slate-200 rounded-xl py-3 px-4 text-sm font-medium text-slate-800 appearance-none focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                      >
-                        <option value="Variable rate">Variable rate</option>
-                        <option value="Fixed rate">Fixed rate</option>
-                        <option value="Hybrid">Hybrid</option>
+                        {FUEL_SPEND_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
                       </select>
                       <ChevronDown className="w-4 h-4 text-slate-400 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                     </div>
@@ -219,7 +497,10 @@ export default function SettingsPage() {
                       type="text"
                       value={profileForm.fullName}
                       onChange={(e) =>
-                        setProfileForm({ ...profileForm, fullName: e.target.value })
+                        setProfileForm({
+                          ...profileForm,
+                          fullName: e.target.value,
+                        })
                       }
                       className="w-full bg-white border border-slate-200 rounded-xl py-3 px-4 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                     />
@@ -233,11 +514,25 @@ export default function SettingsPage() {
                       type="email"
                       value={profileForm.workEmail}
                       onChange={(e) =>
-                        setProfileForm({ ...profileForm, workEmail: e.target.value })
+                        setProfileForm({
+                          ...profileForm,
+                          workEmail: e.target.value,
+                        })
                       }
                       className="w-full bg-white border border-slate-200 rounded-xl py-3 px-4 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                     />
                   </div>
+                </div>
+
+                <div className="mt-6 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={saveUserProfile}
+                    disabled={savingProfile}
+                    className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"
+                  >
+                    {savingProfile ? "Saving..." : "Save Changes"}
+                  </button>
                 </div>
               </div>
             </>
@@ -279,7 +574,8 @@ export default function SettingsPage() {
                   onToggle={() =>
                     setAlertsForm({
                       ...alertsForm,
-                      procurementWindowOpens: !alertsForm.procurementWindowOpens,
+                      procurementWindowOpens:
+                        !alertsForm.procurementWindowOpens,
                     })
                   }
                 />
@@ -359,7 +655,6 @@ export default function SettingsPage() {
                 </span>
               </div>
 
-              {/* User Card */}
               <div className="bg-slate-50 border border-slate-100 rounded-2xl p-4 flex items-center justify-between mb-4">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-full bg-[#6366F1] text-white text-xs font-bold flex items-center justify-center">
@@ -367,16 +662,16 @@ export default function SettingsPage() {
                   </div>
                   <div>
                     <h3 className="text-sm font-bold text-slate-800">
-                      Aakash Kumar
+                      {profileForm.fullName || "Aakash Kumar"}
                     </h3>
                     <p className="text-xs text-slate-400">
-                      aakash@company.com · <span className="font-medium text-slate-500">Owner</span>
+                      {profileForm.workEmail || "aakash@company.com"} ·{" "}
+                      <span className="font-medium text-slate-500">Owner</span>
                     </p>
                   </div>
                 </div>
               </div>
 
-              {/* Invite Team Member Button */}
               <button
                 type="button"
                 className="w-full py-3 border border-slate-200 rounded-2xl text-sm font-semibold text-slate-600 hover:bg-slate-50 transition text-center"
@@ -393,7 +688,6 @@ export default function SettingsPage() {
                 Current Plan
               </h2>
 
-              {/* Plan Banner */}
               <div className="bg-[#F3F0FF] border border-[#E9D5FF] rounded-2xl p-6 mb-6 flex items-start justify-between">
                 <div>
                   <h3 className="text-lg font-bold text-[#8B5CF6]">Pro Plan</h3>
@@ -440,7 +734,6 @@ export default function SettingsPage() {
                 </span>
               </div>
 
-              {/* Locked Notice Banner */}
               <div className="bg-[#FFF1F2] border border-[#FFE4E6] rounded-2xl p-8 text-center flex flex-col items-center justify-center">
                 <h3 className="text-sm font-bold text-slate-800 mb-1">
                   API access requires Business tier
@@ -463,7 +756,6 @@ export default function SettingsPage() {
   );
 }
 
-// Helper Sidebar Tab Component
 function SidebarTab({
   id,
   label,
@@ -494,7 +786,6 @@ function SidebarTab({
   );
 }
 
-// Helper Alert Row Component for Alerts Tab
 function AlertRow({
   color,
   title,
@@ -521,7 +812,6 @@ function AlertRow({
         </div>
       </div>
 
-      {/* Switch Toggle */}
       <button
         type="button"
         onClick={onToggle}

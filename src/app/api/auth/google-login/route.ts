@@ -36,7 +36,7 @@ export async function GET(req: Request) {
 
     let { data: dbUser } =
       await supabaseAdmin
-        .from("users")
+        .from("users_profile")
         .select("*")
         .eq("email", email)
         .single();
@@ -46,14 +46,14 @@ export async function GET(req: Request) {
         data: newUser,
         error: createError,
       } = await supabaseAdmin
-        .from("users")
+        .from("users_profile")
         .insert([
           {
             email,
             name:
               user.user_metadata
                 ?.full_name || email,
-            role: "user",
+            // role: "user",
             is_verified: true,
             google_linked: true,
           },
@@ -68,7 +68,7 @@ export async function GET(req: Request) {
       dbUser = newUser;
     } else {
       await supabaseAdmin
-        .from("users")
+        .from("users_profile")
         .update({
           google_linked: true,
         })
@@ -89,6 +89,7 @@ export async function GET(req: Request) {
       {
         userId: dbUser.id,
         role: dbUser.role,
+		name: dbUser.name,
         email: email,
         sessionId,
       },
@@ -127,7 +128,7 @@ export async function GET(req: Request) {
     const response =
       NextResponse.redirect(
         new URL(
-         "/home",
+         "/dashboard",
           process.env
             .NEXT_PUBLIC_API_URL
         )

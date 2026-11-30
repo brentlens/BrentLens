@@ -251,7 +251,7 @@ export default function ScenarioSlider({
       price: scenarioPrice,
       impact: scenarioImpact,
       budget: budget,
-      risk: "HIGH",
+      risk:  "HIGH",
       days: `${impactLag} days`,
     });
   };

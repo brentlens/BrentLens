@@ -2,6 +2,10 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { DashboardTab, SystemTier } from '@/types/dashboard';
+import { useAuth } from '@/helpers/authContext';
+import { useRouter } from 'next/navigation';
+import toast from 'react-hot-toast';
+import { supabase } from '@/lib/supabaseClient';
 
 interface NavbarProps {
   activeTab: DashboardTab;
@@ -18,13 +22,55 @@ export const Navbar: React.FC<NavbarProps> = ({
   tier,
   theme,
   setTheme,
-  brentPrice,
 }) => {
+  const router = useRouter();
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isAlertsOpen, setIsAlertsOpen] = useState(false);
+  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  
   const moreRef = useRef<HTMLDivElement>(null);
   const alertsRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  
 
+  // Safe internal states to avoid undefined context errors crashing the dropdown
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [userEmail, setUserEmail] = useState("Loading...");
+  const [userName, setUserName] = useState("");
+  const getInitials = (fullName: string) => {
+	if (!fullName) return "";
+	const words = fullName.trim().split(/\s+/);
+	
+	if (words.length === 1) {
+		// If it's a single word like "test" or "Tabinda", return just the first letter capitalized -> "T"
+		return words[0].charAt(0).toUpperCase();
+	}
+	
+	// If it has multiple words like "Hemant Jha", grab the first letter of the first and last word -> "HJ"
+	return (words[0].charAt(0) + words[words.length - 1].charAt(0)).toUpperCase();
+  };
+
+  useEffect(() => {
+    fetch("/api/auth/loggedStatus")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data?.loggedInStatus) {
+          setIsLoggedIn(true);
+          setUserEmail(data?.user?.email || "user@brentlens.com");
+		  setUserName(getInitials(data?.user?.name))
+        } else {
+          setIsLoggedIn(false);
+          setUserEmail("");
+        }
+      })
+      .catch(() => {
+        setIsLoggedIn(false);
+        setUserEmail("");
+      });
+  }, []);
+  
+
+  // Outside click handlers for dropdowns
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
       if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
@@ -38,8 +84,64 @@ export const Navbar: React.FC<NavbarProps> = ({
     return () => document.removeEventListener('click', handleOutsideClick);
   }, []);
 
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setIsDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
   const toggleTheme = () => {
-    setTheme(theme === 'dark' ? 'light' : 'dark');
+    if (setTheme) {
+      setTheme(theme === 'dark' ? 'light' : 'dark');
+    }
+  };
+
+  const handleProfileClick = () => {
+    if (!isLoggedIn) {
+      router.push('/login');
+    } else {
+      setIsDropdownOpen((prev) => !prev);
+    }
+  };
+
+  const handleLogout = async () => {
+	try {
+		await supabase.auth.signOut();
+
+		const res = await fetch(
+			"/api/auth/logout",
+			{
+				method: "POST",
+			}
+		);
+		const data = await res.json();
+		if (!res.ok) {
+			throw new Error(
+				data.error ||
+				"Failed to logout"
+			);
+		}
+		setIsLoggedIn(false);
+		setUserEmail("");
+		setUserName("");
+		toast.success(
+		data.message ||
+			"Logged out successfully"
+		);
+		router.replace("/login");
+		router.refresh();
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	} catch (error: any) {
+		console.error(error);
+		toast.error(
+		error.message ||
+			"Logout failed"
+		);
+	}
   };
 
   return (
@@ -131,19 +233,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           Live
         </div>
         <span className={`tier-badge tb-${tier}`}>
-          {tier.toUpperCase()}
+          {tier ? tier.toUpperCase() : 'PRO'}
         </span>
-
-        {/* Theme Switcher Button */}
-        {/* <button className="icon-btn" onClick={toggleTheme} title="Toggle Theme">
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-            {theme === 'dark' ? (
-              <path d="M8 1v1M8 14v1M1 8H0M15 8h1M2.64 2.64l.7.7M12.66 12.66l.7.7M2.64 13.36l.7-.7M12.66 3.34l.7-.7M11 8a3 3 0 11-6 0 3 3 0 016 0z" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
-            ) : (
-              <path d="M12.3 10.5a5.5 5.5 0 11-6.8-6.8 4 4 0 006.8 6.8z" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
-            )}
-          </svg>
-        </button> */}
 
         {/* Alert Trigger and Container Panel */}
         <div className="alert-wrap" ref={alertsRef}>
@@ -191,7 +282,41 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         </div>
 
-        <div className="uav">AK</div>
+        {/* User Profile & Dropdown Section */}
+        <div className="relative" ref={dropdownRef}>
+          <button 
+            onClick={handleProfileClick}
+            className="flex items-center gap-1 text-white hover:text-zinc-300 transition-colors focus:outline-none"
+            aria-label="User profile options"
+          >
+            <div className="uav">{userName}</div>
+            
+            {isLoggedIn && (
+              <svg className={`w-4 h-4 transition-transform duration-200 text-black ${isDropdownOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
+              </svg>
+            )}
+          </button>
+
+          {/* Dropdown Menu */}
+          {isLoggedIn && isDropdownOpen && (
+            <div className="absolute right-0 mt-3 w-56 bg-white border border-gray-300 rounded-lg shadow-xl py-2 z-50">
+              <div className="px-4 py-2 border-b border-gray-300">
+                <p className="text-xs text-zinc-500 font-medium">Signed in as</p>
+                <p className="text-sm text-black truncate font-medium mt-0.5">{userEmail}</p>
+              </div>
+              <button
+                onClick={handleLogout}
+                className="cursor-pointer w-full text-left px-4 py-2.5 text-sm text-[#C64436] hover:bg-none font-medium transition-colors flex items-center gap-2 mt-1"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15M19.5 12l-3-3m3 3l-3 3m3-3H9" />
+                </svg>
+                Log out
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </nav>
   );

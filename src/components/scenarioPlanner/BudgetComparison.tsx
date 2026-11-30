@@ -1,3 +1,4 @@
+import { formatCurrency } from "@/utils/converter";
 import { useEffect, useState } from "react";
 
 interface BerntObj {
@@ -76,26 +77,26 @@ export default function BudgetComparison() {
         <div className="overflow-hidden rounded-2xl border border-gray-200">
           <TableRow
             label="Monthly fuel cost assumed"
-            value={` ${berentChanged?.profit ? '+' : '-'}${berentChanged?.spendBracket.toString() || '0'}`}
+            value={` ${berentChanged?.profit ? '+' : '-'}${formatCurrency(berentChanged?.spendBracket || 0,false)}`}
             profit={berentChanged?.profit || false}
           />
           <TableRow
             label="Monthly fuel cost at your scenario"
-            value={ `${berentChanged?.profit ? '+' : '-'} ${berentChanged?.spendBracket.toString() || ''}`}
-            badge={` ${berentChanged?.profit ? '+' : '-'}${berentChanged?.extraAmt.toString() || ''}`}
+            value={ `${berentChanged?.profit ? '+' : '-'} ${formatCurrency(berentChanged?.spendBracket || 0,false)}`}
+            badge={` ${berentChanged?.profit ? '+' : '-'}${formatCurrency(berentChanged?.extraAmt || 0,false)} ${!berentChanged?.profit ? 'over spend' : 'under budget'} `}
             profit={berentChanged?.profit || false}
 
           />
           <TableRow
             label="Annual budget variance"
-            value={` ${berentChanged?.profit ? '+' : '-'}${berentChanged?.yearlyCost}  / year`}
-            badge={` ${berentChanged?.profit ? 'Savings' : 'Significant overspend'} `}
+            value={` ${berentChanged?.profit ? '+' : '-'}${formatCurrency(berentChanged?.yearlyCost || 0,false)}  / year`}
+            badge={` ${berentChanged?.profit ? 'under budget' : 'overspend'} `}
             profit={berentChanged?.profit || false}
 
           />
           <TableRow
             label="Reserve required"
-            value={` ${berentChanged?.profit ? '+' : '-'} ${berentChanged?.monthlyCost} / month`}
+            value={` ${berentChanged?.profit ? '+' : '-'} ${formatCurrency(berentChanged?.monthlyCost || 0,false)} / month`}
             profit={berentChanged?.profit || false}
 
           />

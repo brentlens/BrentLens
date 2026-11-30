@@ -1,6 +1,10 @@
 import { createClient } from "@/lib/server";
 import { IUserSetting } from "@/types/onboarding";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { z } from 'zod';
+import { cookies } from 'next/headers';
+import { createServerClient } from "@supabase/ssr";
+import { supabaseAdmin } from "@/lib/supabaseAdmin";
 
 export async function GET(request: Request) {
   try {
@@ -80,6 +84,110 @@ export async function GET(request: Request) {
   } catch (error: any) {
     return NextResponse.json(
       { message: error.message || "Internal server processing failure exceptions." },
+      { status: 500 }
+    );
+  }
+}
+
+
+
+
+const BrentObjectSchema = z.object({
+  userId: z.string().uuid().optional(),
+  invalidateCache: z.boolean().optional().default(true),
+  brentObject: z
+    .object({
+      country: z.string().min(1).optional(),
+      sectorName: z.string().min(1),
+      currency: z.string().min(3).max(3),
+      currency_symbol: z.string().min(1),
+      spend_bracket: z.number().nonnegative(),
+      pass_through_rate: z.number().min(0).max(2),
+      sensitivity_score: z.number().min(0).max(5),
+      impactLag: z.number().int().nonnegative(),
+      alert_threshold: z.number().positive().optional(),
+    })
+    .passthrough(),
+});
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const parsed = BrentObjectSchema.safeParse(body);
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: 'Invalid brentObject payload', details: parsed.error.flatten() },
+        { status: 400 }
+      );
+    }
+
+    const { brentObject, invalidateCache } = parsed.data;
+
+    // 1. Authenticate user via Supabase SSR session cookie
+    const cookieStore = await cookies();
+    const supabaseAuth = createServerClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      {
+        cookies: {
+          getAll: () => cookieStore.getAll(),
+          setAll: () => {},
+        },
+      }
+    );
+
+    const {
+      data: { user },
+      error: authError,
+    } = await supabaseAuth.auth.getUser();
+
+    const targetUserId = user?.id ?? parsed.data.userId;
+
+    if (!targetUserId) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    if (user && parsed.data.userId && user.id !== parsed.data.userId) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    // 2. Update `brentObject` in `users_profile`
+    // (Use 'brentobject' in all lowercase if you created the column without quotes in Supabase)
+    const { data: updatedProfile, error: updateError } = await supabaseAdmin
+      .from('users_profile')
+      .update({ brentObject })
+      .eq('id', targetUserId)
+      .select('id, brentObject')
+      .single();
+
+    if (updateError) {
+      throw new Error(`Failed to update brentObject: ${updateError.message}`);
+    }
+
+    // 3. Invalidate today's cached signals so next GET regenerates with new inputs
+    if (invalidateCache) {
+      const todayISO = new Date().toISOString().split('T')[0];
+      await supabaseAdmin
+        .from('user_signals')
+        .delete()
+        .eq('user_id', targetUserId)
+        .eq('date', todayISO);
+    }
+
+    return NextResponse.json({
+      success: true,
+      user_id: updatedProfile.id,
+      brentObject: updatedProfile.brentObject,
+      cache_invalidated: invalidateCache,
+    });
+  } catch (error) {
+    console.error('[PATCH /api/user/brent-object] Error:', error);
+    return NextResponse.json(
+      {
+        error: 'Failed to update brentObject',
+        details: error instanceof Error ? error.message : 'Unknown error',
+      },
       { status: 500 }
     );
   }

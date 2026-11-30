@@ -11,6 +11,8 @@ import CostOutlook from '@/components/costOutlook/CostOutlook';
 import ScenarioPlanner from '@/components/scenarioPlanner/ScenarioPlanner';
 import MonthlyVarianceReports from '@/components/Reports/MonthlyVarianceReports';
 import SettingsPage from '@/components/dashboard/SettingsPage';
+import MarketingSignal from '@/components/marketingSignal/MarketingSignal';
+import ImpactHistory from '@/components/impactHistory/ImpactHistory';
 
 export default function DashboardClientPage() {
   const [activeTab, setActiveTab] = useState<DashboardTab>('dashboard');
@@ -36,41 +38,25 @@ export default function DashboardClientPage() {
       case 'cost-outlook':
         return (
           <CostOutlook/>
-          // <div className="page active" style={{ padding: '20px 28px' }}>
-          //   <h2 className="sec-title">Cost Outlook Workspace</h2>
-          //   <p className="sec-sub">Bloomberg Terminal style analytics engine container placeholder.</p>
-          // </div>
         );
       case 'scenario-planner':
         return (
           <ScenarioPlanner/>
-          // <div className="page active" style={{ padding: '20px 28px' }}>
-          //   <h2 className="sec-title">Scenario Planner Workspace</h2>
-          //   <p className="sec-sub">Interactive single-page live model simulation container placeholder.</p>
-          // </div>
         );
       case 'reports':
         return (
           <MonthlyVarianceReports/>
-          // <div className="page active" style={{ padding: '20px 28px' }}>
-          //   <h2 className="sec-title">Reports Archive</h2>
-          //   <p className="sec-sub">Monthly executive statement and file delivery manager container placeholder.</p>
-          // </div>
         );
       case 'market-signals':
         return (
-          <div className="page active" style={{ padding: '20px 28px' }}>
-            <h2 className="sec-title">Real-Time Market Signals</h2>
-            <p className="sec-sub">Upstream price alert feed container placeholder.</p>
-          </div>
+          <MarketingSignal/>
+          // <div className="page active" style={{ padding: '20px 28px' }}>
+          //   <h2 className="sec-title">Real-Time Market Signals</h2>
+          //   <p className="sec-sub">Upstream price alert feed container placeholder.</p>
+          // </div>
         );
       case 'impact-history':
-        return (
-          <div className="page active" style={{ padding: '20px 28px' }}>
-            <h2 className="sec-title">Historical Impact Log</h2>
-            <p className="sec-sub">Logged performance variance history container placeholder.</p>
-          </div>
-        );
+        return <ImpactHistory />;
       case 'settings':
         return (
           <SettingsPage/>
