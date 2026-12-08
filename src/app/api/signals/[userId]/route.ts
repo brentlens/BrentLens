@@ -29,36 +29,44 @@ export async function GET(
       throw new Error(`Cache lookup failed: ${dbError.message}`);
     }
 
+    // Verify signals exist AND were not saved with empty fields from a prior parser mismatch
     const hasCachedSignals =
       cachedRecord &&
       Array.isArray(cachedRecord.signals) &&
-      cachedRecord.signals.length > 0;
+      cachedRecord.signals.length > 0 &&
+      cachedRecord.signals.every(
+        (s: any) =>
+          typeof s?.business_impact === 'string' &&
+          s.business_impact.trim().length > 0
+      );
 
     const hasCachedDrivers =
       cachedRecord &&
       Array.isArray(cachedRecord.key_drivers) &&
       cachedRecord.key_drivers.length > 0 &&
-      Boolean(cachedRecord.executive_recommendation);
+      typeof cachedRecord.executive_recommendation === 'string' &&
+      cachedRecord.executive_recommendation.trim().length > 0 &&
+      !cachedRecord.executive_recommendation.trim().startsWith('{');
 
+    const scenarios = cachedRecord?.scenario_analysis as
+      | Record<string, any>
+      | undefined;
     const hasCachedScenarios =
-      cachedRecord &&
-      cachedRecord.scenario_analysis &&
-      typeof cachedRecord.scenario_analysis === 'object' &&
-      Boolean((cachedRecord.scenario_analysis as Record<string, unknown>).base) &&
-      Boolean((cachedRecord.scenario_analysis as Record<string, unknown>).bear) &&
-      Boolean((cachedRecord.scenario_analysis as Record<string, unknown>).bull);
+      scenarios &&
+      typeof scenarios === 'object' &&
+      Boolean(scenarios.base?.trigger_conditions) &&
+      Boolean(scenarios.bear?.trigger_conditions) &&
+      Boolean(scenarios.bull?.trigger_conditions);
 
+    const procurement = cachedRecord?.procurement_signal as
+      | Record<string, any>
+      | undefined;
     const hasCachedProcurement =
-      cachedRecord &&
-      cachedRecord.procurement_signal &&
-      typeof cachedRecord.procurement_signal === 'object' &&
-      Array.isArray(
-        (cachedRecord.procurement_signal as Record<string, unknown>).actions
-      ) &&
-      (
-        (cachedRecord.procurement_signal as Record<string, unknown>)
-          .actions as unknown[]
-      ).length > 0;
+      procurement &&
+      typeof procurement === 'object' &&
+      Array.isArray(procurement.actions) &&
+      procurement.actions.length > 0 &&
+      Boolean(procurement.urgency_banner);
 
     if (
       hasCachedSignals &&
@@ -79,7 +87,7 @@ export async function GET(
       });
     }
 
-    // 2. Cache miss (or incomplete record) -> trigger on-demand generation
+    // 2. Cache miss (or incomplete/malformed record) -> trigger on-demand generation
     const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? new URL(req.url).origin;
 
     const genRes = await fetch(`${baseUrl}/api/signals/generate/${userId}`, {
@@ -89,8 +97,12 @@ export async function GET(
 
     if (!genRes.ok) {
       const errBody = await genRes.text();
-      throw new Error(
-        `On-demand generation failed (${genRes.status}): ${errBody}`
+      return NextResponse.json(
+        {
+          error: 'On-demand signal generation failed',
+          details: errBody,
+        },
+        { status: genRes.status }
       );
     }
 
@@ -105,6 +117,7 @@ export async function GET(
       executive_recommendation: generatedData.executive_recommendation,
       scenario_analysis: generatedData.scenario_analysis,
       procurement_signal: generatedData.procurement_signal,
+      cost_impact_amount: generatedData.cost_impact_amount,
       updated_at: generatedData.updated_at ?? new Date().toISOString(),
     });
   } catch (error) {

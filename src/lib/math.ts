@@ -18,7 +18,7 @@ export interface FxCalculations {
 /**
  * Computes Brent 30-day trend, momentum (comparing last 7d vs prior 23d),
  * annualized 30-day volatility, and forecast reliability score.
- * @param dailyCloses Array of daily Brent closing prices ordered oldest -> newest (at least 31 points)
+ * @param dailyCloses Array of daily Brent closing prices ordered oldest -> newest (at least 8 points)
  */
 export function calculateBrentMetrics(
   dailyCloses: number[],
@@ -34,7 +34,8 @@ export function calculateBrentMetrics(
   const price7dAgo = dailyCloses[n - 8];
 
   // 1. 30-day percentage change
-  const rawChangePct = ((current - price30dAgo) / price30dAgo) * 100;
+  const rawChangePct =
+    price30dAgo > 0 ? ((current - price30dAgo) / price30dAgo) * 100 : 0;
   const change30dPct = Number(rawChangePct.toFixed(1));
 
   // 2. Trend direction
@@ -42,8 +43,9 @@ export function calculateBrentMetrics(
   if (change30dPct > 0.5) trendDirection = 'rising';
   else if (change30dPct < -0.5) trendDirection = 'falling';
 
-  // 3. Momentum (compare 7-day annualized pace vs 30-day pace)
-  const change7dPct = ((current - price7dAgo) / price7dAgo) * 100;
+  // 3. Momentum (compare 7-day pace vs 30-day pace)
+  const change7dPct =
+    price7dAgo > 0 ? ((current - price7dAgo) / price7dAgo) * 100 : 0;
   const pace30d = rawChangePct / 30;
   const pace7d = change7dPct / 7;
 
@@ -57,12 +59,19 @@ export function calculateBrentMetrics(
   // 4. Annualized 30-day volatility (std dev of daily log returns * sqrt(252))
   const logReturns: number[] = [];
   for (let i = 1; i < n; i++) {
-    logReturns.push(Math.log(dailyCloses[i] / dailyCloses[i - 1]));
+    if (dailyCloses[i] > 0 && dailyCloses[i - 1] > 0) {
+      logReturns.push(Math.log(dailyCloses[i] / dailyCloses[i - 1]));
+    }
   }
-  const meanReturn = logReturns.reduce((a, b) => a + b, 0) / logReturns.length;
+  const meanReturn =
+    logReturns.length > 0
+      ? logReturns.reduce((a, b) => a + b, 0) / logReturns.length
+      : 0;
   const variance =
-    logReturns.reduce((sum, r) => sum + Math.pow(r - meanReturn, 2), 0) /
-    (logReturns.length - 1);
+    logReturns.length > 1
+      ? logReturns.reduce((sum, r) => sum + Math.pow(r - meanReturn, 2), 0) /
+        (logReturns.length - 1)
+      : 0;
   const annualizedVolPct = Math.round(Math.sqrt(variance) * Math.sqrt(252) * 100);
 
   // 5. Volatility regime relative to 12-month average
@@ -100,7 +109,10 @@ export function calculateFxMetrics(params: {
   const { localPerUsdCurrent, localPerUsd30dAgo, monthlyFuelSpend, passThroughRate } = params;
 
   // Positive pct means more local currency is needed to buy 1 USD (USD strengthened)
-  const fxMovePct = ((localPerUsdCurrent - localPerUsd30dAgo) / localPerUsd30dAgo) * 100;
+  const fxMovePct =
+    localPerUsd30dAgo > 0
+      ? ((localPerUsdCurrent - localPerUsd30dAgo) / localPerUsd30dAgo) * 100
+      : 0;
 
   let rateDirection: FxCalculations['rate_direction'] = 'stable';
   if (fxMovePct > 0.3) rateDirection = 'strengthening_usd';
@@ -144,11 +156,9 @@ export function calculateUserCostImpacts(params: {
   );
 
   // Signal 3: Monthly 1-standard-deviation bear/bull cost scenario range
-  const monthlyVolFraction = (volatility30dPct / 100) / Math.sqrt(12);
+  const monthlyVolFraction = volatility30dPct / 100 / Math.sqrt(12);
   const swingAmount = monthlyFuelSpend * monthlyVolFraction * multiplier;
-//   const scenarioRangeLow = Math.max(0, Math.round(brentCostImpact - swingAmount));
   const scenarioRangeLow = Math.round(brentCostImpact - swingAmount);
-
   const scenarioRangeHigh = Math.round(brentCostImpact + swingAmount);
 
   // Signal 4: Cost exposure attributable to active geopolitical price premium
@@ -164,12 +174,10 @@ export function calculateUserCostImpacts(params: {
   };
 }
 
-
 export function formatCurrency(symbol: string, amount: number): string {
   const formatted = Math.abs(Math.round(amount)).toLocaleString('en-US');
   return amount < 0 ? `-${symbol}${formatted}` : `${symbol}${formatted}`;
 }
-
 
 const DEFAULT_VOLATILITY_12M_AVG_PCT = 21;
 
@@ -201,7 +209,6 @@ export function calculate12mVolatility(yearlyCloses: number[]): number {
   return Math.round(Math.sqrt(variance) * Math.sqrt(252) * 100);
 }
 
-
 export interface DriverAdvisorInputs {
   reserve_amount: number;
   cost_direction: 'increase' | 'decrease';
@@ -232,7 +239,11 @@ export function calculateDriverAdvisorInputs(params: {
 
   const normalizedVol = params.volatilityLevel.toLowerCase();
   let budget_risk_level: 'HIGH' | 'MEDIUM' | 'LOW' = 'LOW';
-  if (normalizedVol === 'high' || Math.abs(params.change30dPct) >= 8) {
+  if (
+    normalizedVol === 'extreme' ||
+    normalizedVol === 'high' ||
+    Math.abs(params.change30dPct) >= 8
+  ) {
     budget_risk_level = 'HIGH';
   } else if (
     normalizedVol === 'elevated' ||
@@ -249,8 +260,6 @@ export function calculateDriverAdvisorInputs(params: {
     budget_risk_level,
   };
 }
-
-
 
 export const INDUSTRY_CONTRACTS_REVIEW_DAYS: Record<string, number> = {
   logistics: 30,
@@ -308,7 +317,11 @@ export function calculateProcurementMetrics(params: {
   // 4. momentum score (10%)
   const mom = params.momentum.toLowerCase();
   const momentumScore =
-    mom === 'accelerating' ? 90 : mom === 'flat' ? 50 : 25;
+    mom === 'accelerating'
+      ? 90
+      : mom === 'plateauing' || mom === 'flat'
+        ? 50
+        : 25;
 
   const shock_index = Math.round(
     brentMoveScore * 0.4 +

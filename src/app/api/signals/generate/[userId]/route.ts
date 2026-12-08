@@ -1,18 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
-import Anthropic from '@anthropic-ai/sdk';
+import { GoogleGenAI, Schema } from '@google/genai';
 import { createClient } from '@supabase/supabase-js';
 import {
   SYSTEM_PROMPT,
+  SIGNAL_RESPONSE_SCHEMA,
   GeopoliticalEvent,
   ParsedSignal,
   buildSignal1Prompt,
   buildSignal2Prompt,
   buildSignal3Prompt,
   buildSignal4Prompt,
-  parseClaudeSignal,
+  parseGeminiSignal,
 } from '@/lib/prompts/prompts';
 import {
   DRIVERS_SYSTEM_PROMPT,
+  KEY_DRIVERS_SCHEMA,
+  EXEC_RECOMMENDATION_SCHEMA,
   buildKeyDriversPrompt,
   parseKeyDriversResponse,
   buildExecutiveRecommendationPrompt,
@@ -21,10 +24,12 @@ import {
 import {
   ScenarioType,
   ScenarioAnalysisMap,
+  SCENARIO_RESPONSE_SCHEMA,
   buildScenarioPrompt,
   parseScenarioResponse,
 } from '@/lib/prompts/scenarioPrompts';
 import {
+  PROCUREMENT_RESPONSE_SCHEMA,
   buildProcurementPrompt,
   parseProcurementResponse,
 } from '@/lib/prompts/procurementPrompts';
@@ -36,8 +41,8 @@ import {
   FxCalculations,
 } from '@/lib/math';
 
-const anthropic = new Anthropic({
-  apiKey: process.env.CLAUDE_API_KEY!,
+const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY!,
 });
 
 const supabase = createClient(
@@ -45,21 +50,72 @@ const supabase = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY!
 );
 
-async function callClaude(
+const MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+const MAX_CONCURRENT_REQUESTS = 3;
+let activeRequests = 0;
+const waitQueue: Array<() => void> = [];
+
+async function withConcurrencyLimit<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeRequests >= MAX_CONCURRENT_REQUESTS) {
+    await new Promise<void>((resolve) => waitQueue.push(resolve));
+  }
+  activeRequests++;
+  try {
+    return await fn();
+  } finally {
+    activeRequests--;
+    const next = waitQueue.shift();
+    if (next) next();
+  }
+}
+
+async function callGemini(
   userPrompt: string,
   systemPrompt: string = SYSTEM_PROMPT,
-  maxTokens: number = 600
+  maxTokens: number = 600,
+  responseSchema?: Schema
 ): Promise<string> {
-  const msg = await anthropic.messages.create({
-    model: 'claude-sonnet-4-6',
-    max_tokens: maxTokens,
-    temperature: 0.2,
-    system: systemPrompt,
-    messages: [{ role: 'user', content: userPrompt }],
-  });
+  return withConcurrencyLimit(async () => {
+    const maxRetries = 3;
 
-  const block = msg.content.find((b) => b.type === 'text');
-  return block?.type === 'text' ? block.text : '';
+    for (const model of MODELS) {
+      for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        try {
+          const response = await ai.models.generateContent({
+            model,
+            contents: userPrompt,
+            config: {
+              systemInstruction: systemPrompt,
+              maxOutputTokens: maxTokens,
+              temperature: 0.2,
+              responseMimeType: 'application/json',
+              ...(responseSchema ? { responseSchema } : {}),
+              thinkingConfig: { thinkingBudget: 0 },
+            },
+          });
+
+          return response.text ?? '';
+        } catch (err: any) {
+          const msg = String(err?.message ?? '');
+          const isTransient =
+            err?.status === 503 ||
+            err?.status === 429 ||
+            msg.includes('503') ||
+            msg.includes('429') ||
+            msg.includes('UNAVAILABLE');
+
+          if (!isTransient) throw err;
+
+          if (attempt < maxRetries) {
+            const delay = Math.pow(2, attempt - 1) * 1000 + Math.random() * 500;
+            await new Promise((res) => setTimeout(res, delay));
+          }
+        }
+      }
+    }
+
+    throw new Error('All Gemini models unavailable after retries.');
+  });
 }
 
 export async function POST(
@@ -281,12 +337,12 @@ export async function POST(
       .sort();
     const planningHorizon = concreteTimelines[0] ?? 'next 30 days';
 
-    // 6. Build Conditional Market Signal Tasks
+    // 6. Build Conditional Market Signal Tasks (Structured JSON Schema)
     const signalTasks: Array<Promise<ParsedSignal>> = [];
 
     // SIGNAL 1: Brent Trend
     signalTasks.push(
-      callClaude(
+      callGemini(
         buildSignal1Prompt({
           industry: user.industry,
           country: user.country,
@@ -298,14 +354,17 @@ export async function POST(
           currency_symbol: user.currency_symbol,
           cost_impact: brentCostImpact,
           time_to_impact: user.time_to_impact,
-        })
-      ).then((text) => parseClaudeSignal('brent_trend', text))
+        }),
+        SYSTEM_PROMPT,
+        600,
+        SIGNAL_RESPONSE_SCHEMA
+      ).then((text) => parseGeminiSignal('brent_trend', text))
     );
 
     // SIGNAL 2: FX Rate (Skip entirely for USD users)
     if (isNonUsd) {
       signalTasks.push(
-        callClaude(
+        callGemini(
           buildSignal2Prompt({
             user_currency: user.currency,
             industry: user.industry,
@@ -317,14 +376,17 @@ export async function POST(
             currency_symbol: user.currency_symbol,
             fx_monthly_impact: fx.fx_monthly_impact,
             alert_threshold: user.alert_threshold,
-          })
-        ).then((text) => parseClaudeSignal('fx_rate', text))
+          }),
+          SYSTEM_PROMPT,
+          600,
+          SIGNAL_RESPONSE_SCHEMA
+        ).then((text) => parseGeminiSignal('fx_rate', text))
       );
     }
 
     // SIGNAL 3: Market Volatility
     signalTasks.push(
-      callClaude(
+      callGemini(
         buildSignal3Prompt({
           industry: user.industry,
           country: user.country,
@@ -339,14 +401,17 @@ export async function POST(
           currency_symbol: user.currency_symbol,
           scenario_range_low: scenarioRangeLow,
           scenario_range_high: scenarioRangeHigh,
-        })
-      ).then((text) => parseClaudeSignal('market_volatility', text))
+        }),
+        SYSTEM_PROMPT,
+        600,
+        SIGNAL_RESPONSE_SCHEMA
+      ).then((text) => parseGeminiSignal('market_volatility', text))
     );
 
     // SIGNAL 4: Geopolitical Events
     if (geoRecord.active_events.length > 0) {
       signalTasks.push(
-        callClaude(
+        callGemini(
           buildSignal4Prompt({
             industry: user.industry,
             country: user.country,
@@ -356,8 +421,11 @@ export async function POST(
             currency_symbol: user.currency_symbol,
             cost_impact: geoCostImpact,
             planning_horizon: planningHorizon,
-          })
-        ).then((text) => parseClaudeSignal('geopolitical_events', text))
+          }),
+          SYSTEM_PROMPT,
+          600,
+          SIGNAL_RESPONSE_SCHEMA
+        ).then((text) => parseGeminiSignal('geopolitical_events', text))
       );
     }
 
@@ -432,7 +500,7 @@ export async function POST(
 
     const scenarioTypes: ScenarioType[] = ['base', 'bear', 'bull'];
     const scenarioTasks = scenarioTypes.map((scenarioType) =>
-      callClaude(
+      callGemini(
         buildScenarioPrompt({
           scenario_type: scenarioType,
           brent_target: scenarioTargets[scenarioType].brent_target,
@@ -447,7 +515,8 @@ export async function POST(
           contracts_review_days: contractsReviewDays,
         }),
         DRIVERS_SYSTEM_PROMPT,
-        400
+        400,
+        SCENARIO_RESPONSE_SCHEMA
       ).then((text) => [scenarioType, parseScenarioResponse(text)] as const)
     );
 
@@ -470,13 +539,18 @@ export async function POST(
       contracts_review_days: contractsReviewDays,
     });
 
-    // 8. Execute all independent Claude tasks in parallel
+    // 8. Execute all independent Gemini tasks in parallel
     const [generatedSignals, keyDriversRaw, scenarioEntries, procurementRaw] =
       await Promise.all([
         Promise.all(signalTasks),
-        callClaude(driversPrompt1, DRIVERS_SYSTEM_PROMPT, 800),
+        callGemini(driversPrompt1, DRIVERS_SYSTEM_PROMPT, 800, KEY_DRIVERS_SCHEMA),
         Promise.all(scenarioTasks),
-        callClaude(procurementPrompt, DRIVERS_SYSTEM_PROMPT, 600),
+        callGemini(
+          procurementPrompt,
+          DRIVERS_SYSTEM_PROMPT,
+          600,
+          PROCUREMENT_RESPONSE_SCHEMA
+        ),
       ]);
 
     const keyDrivers = parseKeyDriversResponse(keyDriversRaw);
@@ -501,10 +575,11 @@ export async function POST(
       surcharge_range: advisorInputs.surcharge_range,
     });
 
-    const execRecRaw = await callClaude(
+    const execRecRaw = await callGemini(
       driversPrompt2,
       DRIVERS_SYSTEM_PROMPT,
-      350
+      350,
+      EXEC_RECOMMENDATION_SCHEMA
     );
     const executiveRecommendation =
       parseExecutiveRecommendationResponse(execRecRaw);

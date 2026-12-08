@@ -226,7 +226,7 @@ const [signalsLoading, setSignalsLoading] = useState(true);
     {
       title: "Pass-through",
       value: brentData.pass_through_rate * 100,
-      subtitle: `${userObj?.preference?.country} • 12mo avg`,
+      subtitle: `${userObj?.preference?.country?.label} • 12mo avg`,
     },
     {
       title: "Arrives In",
@@ -897,14 +897,14 @@ const syncBrentObject = async (userId: string, brentPayload: Record<string, any>
                           </div>
                         ))}
                       </div>
-                      <div className="mt-5 rounded-xl border border-gray-300 bg-gray-200 p-5 flex justify-between">
+                      {/* <div className="mt-5 rounded-xl border border-gray-300 bg-gray-200 p-5 flex justify-between">
                         <span className="text-xs uppercase tracking-widest text-slate-500 font-semibold">
                           Why this estimate?
                         </span>
                         <button className="text-xs font-semibold text-slate-600 hover:text-black">
                           ▶ Show Basis
                         </button>
-                      </div>
+                      </div> */}
                     </div>
                     <BrentForecastChart />
                     <ProcurementActionSignal />
