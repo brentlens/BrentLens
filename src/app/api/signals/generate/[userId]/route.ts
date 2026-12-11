@@ -69,6 +69,9 @@ async function withConcurrencyLimit<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+const RETRY_DELAY_MS = 9000; // 9 seconds gap (use 8000 for 8s)
+const MAX_RETRIES = 2;
+
 async function callGemini(
   userPrompt: string,
   systemPrompt: string = SYSTEM_PROMPT,
@@ -76,10 +79,10 @@ async function callGemini(
   responseSchema?: Schema
 ): Promise<string> {
   return withConcurrencyLimit(async () => {
-    const maxRetries = 3;
+    let lastError: unknown;
 
     for (const model of MODELS) {
-      for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
         try {
           const response = await ai.models.generateContent({
             model,
@@ -94,27 +97,37 @@ async function callGemini(
             },
           });
 
-          return response.text ?? '';
+          if (!response.text) {
+            throw new Error(`Empty response received from ${model}`);
+          }
+
+          return response.text;
         } catch (err: any) {
-          const msg = String(err?.message ?? '');
-          const isTransient =
-            err?.status === 503 ||
-            err?.status === 429 ||
-            msg.includes('503') ||
-            msg.includes('429') ||
-            msg.includes('UNAVAILABLE');
+          lastError = err;
+          const status = err?.status;
 
-          if (!isTransient) throw err;
+          if (status === 400 || status === 401 || status === 403) {
+            throw err;
+          }
 
-          if (attempt < maxRetries) {
-            const delay = Math.pow(2, attempt - 1) * 1000 + Math.random() * 500;
-            await new Promise((res) => setTimeout(res, delay));
+          console.warn(
+            `[callGemini] Model ${model} failed on attempt ${attempt}/${MAX_RETRIES}:`,
+            err?.message ?? err
+          );
+
+          const isLastModel = model === MODELS[MODELS.length - 1];
+          const isLastAttempt = attempt === MAX_RETRIES;
+
+          if (!(isLastModel && isLastAttempt)) {
+            await new Promise((res) => setTimeout(res, RETRY_DELAY_MS));
           }
         }
       }
     }
 
-    throw new Error('All Gemini models unavailable after retries.');
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('All Gemini models failed after 3 retries.');
   });
 }
 
